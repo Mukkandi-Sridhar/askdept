@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Documents Hub | Department AI</title>
+  <link rel="stylesheet" href="/frontend/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-brand-section">
+        <img src="/frontend/assets/department_logo.png" alt="Dept Logo" class="sidebar-logo logo">
+        <div class="brand-text-stack">
+          <span class="brand-main">Department AI</span>
+          <span class="brand-sub">CSE AI & ML EIT</span>
+        </div>
+      </div>
+
+      <a href="/dashboard" class="sidebar-nav-item">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        <span>Back to Chat</span>
+      </a>
+
+      <div class="sidebar-scroll-area">
+        <a href="/rag-admin" class="sidebar-nav-item" style="display:none;" data-rag-admin-link>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="3" width="20" height="14" rx="2"></rect><path d="M8 21h8M12 17v4"></path>
+          </svg>
+          <span>RAG Admin</span>
+        </a>
+        <a href="/profile" class="sidebar-nav-item">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+            <span>Settings</span>
+        </a>
+      </div>
+    </aside>
+
+    <!-- Main View -->
+    <main class="main-view" style="overflow-y: auto;">
+      <div style="max-width: 800px; margin: 40px auto; padding: 0 24px;">
+        <h1 style="font-size: 24px; font-weight: 600; margin-bottom: 8px;">Documents Hub</h1>
+        <p style="color: var(--text-secondary); font-size: 14px; margin-bottom: 32px;">Departmental records and knowledge base for RAG indexing.</p>
+
+        <!-- Upload Card -->
+        <div style="background: var(--bg-sidebar); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 24px; margin-bottom: 40px;">
+          <h2 style="font-size: 16px; font-weight: 600; margin-bottom: 12px;">Upload Documents</h2>
+          <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 24px;">Supported: PDF, Word, PPT, Excel, TXT, CSV, Images. Faculty and HOD roles only.</p>
+          
+          <form id="upload-form" style="display: flex; flex-direction: column; gap: 16px;">
+            <div style="display: flex; align-items: center; gap: 12px;">
+                <input id="pdf-file" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.jpg,.jpeg,.png" style="font-size: 13px; border: 1px solid var(--border-subtle); padding: 8px; border-radius: 8px; flex: 1;" />
+                <select id="visibility" style="background: var(--bg-composer); color: white; border: 1px solid var(--border-subtle); padding: 9px; border-radius: 8px; font-size: 13px;">
+                    <option value="student">Visible to Students</option>
+                    <option value="faculty">Faculty Only</option>
+                </select>
+            </div>
+            <button type="submit" id="btn-upload" class="login-submit-btn" style="margin-top: 0; width: fit-content; padding: 10px 24px;">Upload & Index</button>
+          </form>
+          <div id="upload-status" style="margin-top: 16px; font-size: 13px;"></div>
+        </div>
+
+        <h3 style="font-size: 14px; font-weight: 600; text-transform: uppercase; color: var(--text-secondary); margin-bottom: 16px;">Active Documents</h3>
+        <table class="docs-table">
+            <thead>
+                <tr>
+                    <th>Filename</th>
+                    <th>Visibility</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody id="docs-list">
+                <!-- Sample Row -->
+                <tr>
+                    <td style="color: var(--text-secondary);">Enter filename below to delete</td>
+                    <td>-</td>
+                    <td>-</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <!-- Delete Mini-section -->
+        <div style="margin-top: 32px; border-top: 1px solid var(--border-subtle); padding-top: 24px; display: flex; align-items: center; gap: 12px;">
+            <input id="delete-file-name" type="text" placeholder="filename_to_remove.pdf" class="login-field" style="max-width: 300px; font-size: 14px;" />
+            <button id="btn-delete-doc" style="background: transparent; color: #ef4444; border: 1px solid #ef4444; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-size: 14px;">Delete File</button>
+        </div>
+        <div id="delete-status" style="margin-top: 12px; font-size: 13px;"></div>
+
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="/frontend/js/documents.js"></script>
+</body>
+</html>

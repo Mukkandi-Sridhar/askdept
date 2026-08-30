@@ -1,0 +1,813 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RAG Admin | Department AI</title>
+  <link rel="stylesheet" href="/frontend/css/styles.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js" defer></script>
+  <style>
+    :root {
+      --primary-glow: rgba(16, 163, 127, 0.15);
+      --primary-border: rgba(16, 163, 127, 0.4);
+      --glass-bg: rgba(20, 20, 25, 0.4);
+      --glass-border: rgba(255, 255, 255, 0.08);
+      --text-muted: rgba(255, 255, 255, 0.6);
+      --accent: #10a37f;
+      --accent-hover: #16c89c;
+    }
+
+    body {
+      background: radial-gradient(circle at 50% -20%, #1e1e2f 0%, #0d0d14 100%);
+      color: #ececec;
+      font-family: 'Inter', sans-serif;
+    }
+
+    button, input, select {
+      font: inherit;
+    }
+
+    .rag-admin-main {
+      overflow: auto;
+      overflow-x: hidden;
+      background: transparent;
+    }
+
+    .rag-admin-page {
+      width: 100%;
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 32px 24px 64px;
+      box-sizing: border-box;
+      animation: fadeIn 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(15px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .rag-title-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 24px;
+    }
+
+    .rag-title-row h1 {
+      margin: 0;
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      background: linear-gradient(90deg, #fff, #a1a1aa);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .rag-title-row p {
+      margin: 6px 0 0;
+      color: var(--text-muted);
+      font-size: 14px;
+    }
+
+    .rag-tabs {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--glass-border);
+      padding-bottom: 12px;
+    }
+
+    .rag-tab {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      font-size: 14px;
+      font-weight: 500;
+      padding: 8px 16px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      position: relative;
+    }
+
+    .rag-tab:hover {
+      color: #fff;
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    .rag-tab.active {
+      color: #fff;
+      background: rgba(255, 255, 255, 0.1);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+    }
+
+    .rag-tab.active::after {
+      content: '';
+      position: absolute;
+      bottom: -13px;
+      left: 10%;
+      width: 80%;
+      height: 2px;
+      background: var(--accent);
+      border-radius: 2px;
+      box-shadow: 0 -2px 10px var(--accent);
+    }
+
+    .rag-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .rag-kpi-card, .rag-panel {
+      background: var(--glass-bg);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--glass-border);
+      border-radius: 16px;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+      transition: transform 0.3s ease, box-shadow 0.3s ease, border-color 0.3s ease;
+    }
+
+    .rag-kpi-card {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .rag-kpi-card:hover, .rag-panel:hover {
+      transform: translateY(-3px);
+      border-color: var(--primary-border);
+      box-shadow: 0 12px 40px var(--primary-glow);
+    }
+
+    .rag-kpi-card span, .rag-kpi-card small {
+      color: var(--text-muted);
+      font-size: 13px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .rag-kpi-card strong {
+      font-size: 36px;
+      font-weight: 700;
+      color: #fff;
+      line-height: 1;
+      background: linear-gradient(135deg, #fff, #a1a1aa);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .rag-panel {
+      padding: 24px;
+      margin-bottom: 24px;
+    }
+
+    .rag-panel h2, .rag-panel h3 {
+      margin: 0 0 20px;
+      font-size: 18px;
+      font-weight: 600;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .rag-panel h2::before {
+      content: '';
+      display: inline-block;
+      width: 4px;
+      height: 18px;
+      background: var(--accent);
+      border-radius: 2px;
+    }
+
+    .rag-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+      align-items: center;
+    }
+
+    .rag-filter-group {
+      display: flex;
+      gap: 8px;
+      background: rgba(0,0,0,0.2);
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--glass-border);
+    }
+
+    .rag-btn, .rag-filter-group button {
+      background: rgba(255,255,255,0.03);
+      border: 1px solid var(--glass-border);
+      color: var(--text-muted);
+      border-radius: 6px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .rag-btn:hover, .rag-filter-group button:hover {
+      background: rgba(255,255,255,0.1);
+      color: #fff;
+    }
+
+    .rag-btn.active, .rag-filter-group button.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      box-shadow: 0 0 12px var(--primary-glow);
+    }
+
+    .rag-input, .rag-select {
+      background: rgba(0,0,0,0.2);
+      border: 1px solid var(--glass-border);
+      color: #fff;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 14px;
+      min-width: 240px;
+      transition: all 0.2s;
+    }
+
+    .rag-input:focus, .rag-select:focus {
+      outline: none;
+      border-color: var(--accent);
+      background: rgba(0,0,0,0.4);
+      box-shadow: 0 0 0 3px var(--primary-glow);
+    }
+
+    .rag-table-wrap {
+      overflow-x: auto;
+      border-radius: 12px;
+      border: 1px solid var(--glass-border);
+      background: rgba(0,0,0,0.1);
+    }
+
+    .rag-table {
+      width: 100%;
+      min-width: 800px;
+      border-collapse: collapse;
+    }
+
+    .rag-table th {
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text-muted);
+      padding: 14px 16px;
+      text-align: left;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      border-bottom: 1px solid var(--glass-border);
+    }
+
+    .rag-table td {
+      padding: 16px;
+      color: #e4e4e7;
+      font-size: 14px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+      vertical-align: middle;
+      transition: background 0.2s;
+    }
+
+    .rag-table tbody tr:hover td {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .rag-table tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    .rag-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--glass-border);
+    }
+
+    .rag-pill.student, .rag-pill.success {
+      color: #34d399;
+      background: rgba(52, 211, 153, 0.1);
+      border-color: rgba(52, 211, 153, 0.2);
+    }
+
+    .rag-pill.faculty {
+      color: #a78bfa;
+      background: rgba(167, 139, 250, 0.1);
+      border-color: rgba(167, 139, 250, 0.2);
+    }
+
+    .rag-pill.error {
+      color: #f87171;
+      background: rgba(248, 113, 113, 0.1);
+      border-color: rgba(248, 113, 113, 0.2);
+    }
+
+    .chunk-cell {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .progress-track {
+      flex: 1;
+      height: 6px;
+      background: rgba(255,255,255,0.1);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .progress-track span {
+      display: block;
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent), var(--accent-hover));
+      border-radius: 4px;
+      transition: width 0.4s ease;
+    }
+    
+    .mini-bar {
+      width: 60px;
+      height: 6px;
+      background: rgba(255,255,255,0.1);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .mini-bar span {
+      display: block;
+      height: 100%;
+      background: var(--accent);
+      border-radius: 4px;
+    }
+
+    .dropzone {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 220px;
+      border: 2px dashed var(--glass-border);
+      border-radius: 12px;
+      background: rgba(0,0,0,0.15);
+      color: var(--text-muted);
+      cursor: pointer;
+      padding: 32px;
+      transition: all 0.3s;
+    }
+
+    .dropzone:hover, .dropzone.dragging {
+      border-color: var(--accent);
+      background: rgba(16, 163, 127, 0.05);
+      color: #fff;
+    }
+
+    .dropzone strong {
+      font-size: 18px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      display: block;
+    }
+    
+    .dropzone p {
+      font-size: 14px;
+    }
+
+    .rag-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+      gap: 24px;
+    }
+    
+    .rag-grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 24px;
+    }
+
+    .rag-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+    }
+
+    .rag-list li {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 16px;
+      background: rgba(255,255,255,0.02);
+      border-radius: 8px;
+      margin-bottom: 8px;
+      border: 1px solid transparent;
+      transition: all 0.2s;
+    }
+
+    .rag-list li:hover {
+      background: rgba(255,255,255,0.05);
+      border-color: var(--glass-border);
+      transform: translateX(4px);
+    }
+
+    .trace-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-height: 500px;
+      overflow-y: auto;
+      padding-right: 8px;
+    }
+
+    .trace-row {
+      display: grid;
+      grid-template-columns: auto 1fr auto auto auto;
+      align-items: center;
+      gap: 16px;
+      padding: 16px;
+      background: rgba(255,255,255,0.03);
+      border: 1px solid var(--glass-border);
+      border-radius: 12px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .trace-row:hover {
+      background: rgba(255,255,255,0.06);
+      border-color: var(--primary-border);
+      box-shadow: 0 4px 20px var(--primary-glow);
+    }
+
+    .trace-row strong {
+      color: #fff;
+      font-size: 15px;
+      display: block;
+    }
+
+    .trace-row small {
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+
+    .trace-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #14b8a6;
+      box-shadow: 0 0 8px #14b8a6;
+    }
+
+    .trace-dot.rag { background: #3b82f6; box-shadow: 0 0 8px #3b82f6; }
+    .trace-dot.admin { background: #a855f7; box-shadow: 0 0 8px #a855f7; }
+    .trace-dot.error { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+
+    .detail-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0,0,0,0.6);
+      backdrop-filter: blur(8px);
+      padding: 24px;
+      animation: fadeIn 0.3s ease;
+    }
+
+    .detail-card {
+      width: 100%;
+      max-width: 800px;
+      max-height: 90vh;
+      background: #181820;
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 16px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.5);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .detail-card header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 20px 24px;
+      border-bottom: 1px solid var(--glass-border);
+      background: rgba(255,255,255,0.02);
+    }
+
+    .detail-card h2 {
+      margin: 0;
+      font-size: 18px;
+      color: #fff;
+    }
+
+    .detail-card button {
+      background: rgba(255,255,255,0.05);
+      border: none;
+      color: #fff;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.2s;
+    }
+
+    .detail-card button:hover {
+      background: #ef4444;
+    }
+
+    .detail-body {
+      padding: 24px;
+      overflow-y: auto;
+    }
+
+    .detail-body pre {
+      background: rgba(0,0,0,0.3);
+      padding: 16px;
+      border-radius: 12px;
+      border: 1px solid var(--glass-border);
+      color: #a78bfa;
+      font-family: monospace;
+      font-size: 13px;
+      white-space: pre-wrap;
+      word-wrap: break-word;
+    }
+
+    .detail-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    .detail-grid div {
+      background: rgba(255,255,255,0.03);
+      padding: 16px;
+      border-radius: 12px;
+      border: 1px solid var(--glass-border);
+    }
+
+    .detail-grid span {
+      display: block;
+      color: var(--text-muted);
+      font-size: 12px;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .detail-grid strong {
+      color: #fff;
+      font-size: 15px;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    .rag-status {
+      margin-top: 16px;
+      padding: 12px;
+      border-radius: 8px;
+      border: 1px solid var(--glass-border);
+      background: rgba(255,255,255,0.05);
+      font-size: 14px;
+    }
+    
+    .rag-status[data-tone="success"] { border-color: var(--accent); color: var(--accent); background: rgba(16,163,127,0.1); }
+    .rag-status[data-tone="error"] { border-color: #ef4444; color: #ef4444; background: rgba(239,68,68,0.1); }
+</style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="app-sidebar">
+      <div class="sidebar-brand-section">
+        <img class="sidebar-logo official-sidebar-logo" src="/frontend/assets/department_logo_cutout.png" alt="EIT CSE AI & ML logo" />
+        <div class="brand-text-stack">
+          <span class="brand-main">Department AI</span>
+          <span class="brand-sub">CSE AI & ML EIT</span>
+        </div>
+        <button class="sidebar-collapse-btn" id="sidebar-collapse-btn" type="button" aria-label="Collapse sidebar">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 18l-6-6 6-6"></path>
+          </svg>
+        </button>
+      </div>
+
+      <a href="/dashboard" class="sidebar-nav-item">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        <span>Back to Chat</span>
+      </a>
+
+      <div class="sidebar-scroll-area">
+        <a href="/documents" class="sidebar-nav-item">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+          <span>Document Upload</span>
+        </a>
+        <a href="/rag-admin" class="sidebar-nav-item active" data-rag-admin-link>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="3" width="20" height="14" rx="2"></rect><path d="M8 21h8M12 17v4"></path>
+          </svg>
+          <span>RAG Admin</span>
+        </a>
+        <a href="/observability" class="sidebar-nav-item">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"></path><rect x="7" y="11" width="3" height="6" rx="1"></rect><rect x="12" y="7" width="3" height="10" rx="1"></rect><rect x="17" y="4" width="3" height="13" rx="1"></rect></svg>
+          <span>Observability</span>
+        </a>
+      </div>
+
+      <div class="sidebar-user-footer">
+        <div class="user-capsule" id="user-profile-row">
+          <div class="user-avatar-initial" id="user-initials" style="background-color: var(--role-student);">U</div>
+          <div class="user-meta">
+            <span class="user-full-name" id="user-display-name">Department User</span>
+            <span class="user-role-pill" id="user-role-badge">Faculty</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
+
+    <main class="main-view rag-admin-main">
+      <header class="app-header" id="main-header">
+        <button class="mobile-menu-btn" id="mobile-menu-btn" type="button" aria-label="Open sidebar">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M4 7h16"></path><path d="M4 12h16"></path><path d="M4 17h16"></path>
+          </svg>
+        </button>
+        <div class="header-center-identity">EIT DEPARTMENT AI</div>
+      </header>
+
+      <section class="rag-admin-page" aria-label="RAG administration dashboard">
+        <div class="rag-title-row">
+          <div>
+            <h1>RAG Admin</h1>
+            <p>Unified document store, vectors, uploads, traces, audit log, and usage analytics.</p>
+          </div>
+        </div>
+
+        <div class="rag-error" id="rag-admin-error" hidden></div>
+
+        <nav class="rag-tabs" aria-label="RAG Admin tabs">
+          <button class="rag-tab active" type="button" data-tab="documents">Documents</button>
+          <button class="rag-tab" type="button" data-tab="vectors">Vectors</button>
+          <button class="rag-tab" type="button" data-tab="upload">Upload</button>
+          <button class="rag-tab" type="button" data-tab="traces">Traces</button>
+          <button class="rag-tab" type="button" data-tab="audit">Audit</button>
+          <button class="rag-tab" type="button" data-tab="analytics">Analytics</button>
+        </nav>
+
+        <div class="tab-panel" id="tab-documents">
+          <section class="rag-kpi-grid" id="doc-kpis"></section>
+          <section class="rag-panel">
+            <div class="rag-toolbar">
+              <input id="doc-search" class="rag-input" type="search" placeholder="Search filename" />
+              <div class="rag-filter-group">
+                <button class="rag-btn active" type="button" data-doc-filter="all">All</button>
+                <button class="rag-btn" type="button" data-doc-filter="student">Student</button>
+                <button class="rag-btn" type="button" data-doc-filter="faculty">Faculty</button>
+                <button class="rag-btn" type="button" data-doc-filter=".pdf">.pdf</button>
+                <button class="rag-btn" type="button" data-doc-filter=".docx">.docx</button>
+              </div>
+            </div>
+            <div class="rag-table-wrap">
+              <table class="rag-table">
+                <thead>
+                  <tr><th>Filename</th><th>Type</th><th>Visibility</th><th>Chunks</th><th>Size</th><th>Uploaded</th><th>Actions</th></tr>
+                </thead>
+                <tbody id="docs-table-body"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <div class="tab-panel" id="tab-vectors" hidden>
+          <section class="rag-kpi-grid" id="vector-kpis"></section>
+          <section class="rag-grid-2">
+            <article class="rag-panel"><h2>Chunks Per Document</h2><canvas id="chunks-chart"></canvas></article>
+            <article class="rag-panel"><h2>Visibility Split</h2><canvas id="visibility-chart"></canvas></article>
+          </section>
+          <section class="rag-grid-2">
+            <article class="rag-panel"><h2>Top Docs By Chunks</h2><ul class="rag-list" id="top-chunk-docs"></ul></article>
+            <article class="rag-panel"><h2>Recently Uploaded</h2><ul class="rag-list" id="recent-docs"></ul></article>
+          </section>
+        </div>
+
+        <div class="tab-panel" id="tab-upload" hidden>
+          <section class="rag-grid-2">
+            <article class="rag-panel">
+              <h2>Upload Document</h2>
+              <div class="dropzone" id="upload-dropzone">
+                <div>
+                  <strong>Drop a document here</strong>
+                  <p>or click to browse supported RAG files</p>
+                  <small id="selected-file-name">No file selected</small>
+                </div>
+              </div>
+              <input id="upload-file-input" type="file" hidden accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.jpg,.jpeg,.png" />
+              <div class="upload-actions" style="margin-top:14px">
+                <select id="upload-visibility" class="rag-select">
+                  <option value="student">Student</option>
+                  <option value="faculty">Faculty Only</option>
+                </select>
+                <button class="rag-btn" id="btn-upload-document" type="button">Upload &amp; Index</button>
+              </div>
+              <div class="progress-track" id="upload-progress"><span style="width:0%"></span></div>
+              <div class="rag-status" id="upload-status"></div>
+            </article>
+            <article class="rag-panel">
+              <h2>Delete By Filename</h2>
+              <input id="delete-file-name" class="rag-input" type="text" placeholder="filename_to_remove.pdf" />
+              <button class="rag-btn" id="btn-delete-by-name" type="button" style="margin-top:12px">Delete Document</button>
+              <h3 style="margin-top:22px">Upload History</h3>
+              <div class="rag-table-wrap">
+                <table class="rag-table">
+                  <thead><tr><th>Filename</th><th>Visibility</th><th>Chunks</th><th>Time</th></tr></thead>
+                  <tbody id="upload-history-body"></tbody>
+                </table>
+              </div>
+            </article>
+          </section>
+        </div>
+
+        <div class="tab-panel" id="tab-traces" hidden>
+          <section class="rag-kpi-grid" id="trace-kpis"></section>
+          <section class="rag-panel">
+            <div class="rag-toolbar">
+              <input id="trace-search" class="rag-input" type="search" placeholder="Search query text" />
+              <div class="rag-filter-group">
+                <button class="rag-btn active" type="button" data-trace-filter="all">All</button>
+                <button class="rag-btn" type="button" data-trace-filter="rag">RAG</button>
+                <button class="rag-btn" type="button" data-trace-filter="admin">Admin</button>
+                <button class="rag-btn" type="button" data-trace-filter="errors">Errors</button>
+              </div>
+            </div>
+            <div class="trace-list" id="trace-list"></div>
+          </section>
+          <section class="rag-grid-2">
+            <article class="rag-panel"><h2>Avg Latency Last 7 Days</h2><canvas id="trace-latency-chart"></canvas></article>
+            <article class="rag-panel"><h2>Tool Usage Frequency</h2><ul class="rag-list" id="trace-tool-usage"></ul></article>
+          </section>
+        </div>
+
+        <div class="tab-panel" id="tab-audit" hidden>
+          <section class="rag-panel">
+            <div class="rag-toolbar">
+              <input id="audit-search" class="rag-input" type="search" placeholder="Search audit fields" />
+              <div class="rag-filter-group">
+                <button class="rag-btn active" type="button" data-audit-filter="all">All</button>
+                <button class="rag-btn" type="button" data-audit-filter="uploads">Uploads</button>
+                <button class="rag-btn" type="button" data-audit-filter="deletes">Deletes</button>
+                <button class="rag-btn" type="button" data-audit-filter="students">Students</button>
+              </div>
+              <button class="rag-btn" type="button" id="export-audit">Export CSV</button>
+            </div>
+            <div class="rag-table-wrap">
+              <table class="rag-table">
+                <thead><tr><th>Action</th><th>Actor</th><th>Target</th><th>Role</th><th>Status</th><th>Timestamp</th></tr></thead>
+                <tbody id="audit-table-body"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <div class="tab-panel" id="tab-analytics" hidden>
+          <section class="rag-kpi-grid" id="analytics-kpis"></section>
+          <section class="rag-grid-3">
+            <article class="rag-panel"><h2>Query Volume</h2><canvas id="query-volume-chart"></canvas></article>
+            <article class="rag-panel"><h2>Top Users</h2><ul class="rag-list" id="analytics-top-users"></ul></article>
+            <article class="rag-panel"><h2>Most Queried Documents</h2><ul class="rag-list" id="queried-docs"></ul></article>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="detail-modal" id="detail-modal" hidden>
+    <div class="detail-card">
+      <header>
+        <h2 id="detail-modal-title">Detail</h2>
+        <button id="detail-modal-close" type="button" aria-label="Close detail">&times;</button>
+      </header>
+      <div class="detail-body" id="detail-modal-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/frontend/js/rag_admin.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+python-dotenv==1.0.1
+firebase-admin==6.6.0
+openai==1.58.1
+langfuse
+sentence-transformers==3.3.1
+pypdf==5.1.0
+python-docx
+python-pptx
+openpyxl
+pytesseract
+Pillow
+python-multipart==0.0.20
+requests==2.32.3
+chromadb>=0.5.0
+mcp>=1.1.2
+cachetools>=5.3.0 # FIXED: direct dependency for bounded auth TTL cache.
+httpx>=0.28.0
+neo4j>=5.0.0

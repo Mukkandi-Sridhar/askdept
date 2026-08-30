@@ -1,0 +1,77 @@
+[
+  {
+    "faculty_id": "example_hod",
+    "name": "Dr. Jane Faculty",
+    "role": "hod",
+    "designation": "Professor",
+    "department": "Computer Science & Engineering",
+    "college": "Example College of Engineering & Technology",
+    "date_of_birth": "1980-01-01",
+    "date_of_joining": "2007-01-01",
+    "experience_text": "15.0 years",
+    "experience_years": 15.0,
+    "email": "hod.example@example.edu",
+    "phone": "+91 9000000000",
+    "qualifications": [
+      {
+        "degree": "Ph.D",
+        "specialization": "CSE",
+        "class": null,
+        "marks_percent": null,
+        "year": 2017,
+        "institution": "Example University"
+      }
+    ],
+    "research_publications": {
+      "text_books": 1,
+      "book_chapters": 1,
+      "international_journals": 10
+    },
+    "memberships_roles": [
+      "Member, Example Board of Studies"
+    ],
+    "organized_events_count": 5,
+    "awards": [
+      "Example Excellence Award, 2017"
+    ],
+    "courses": [
+      "Machine Learning",
+      "Operating Systems"
+    ]
+  },
+  {
+    "faculty_id": "example_faculty",
+    "name": "Dr. Alex Example",
+    "role": "faculty",
+    "designation": "Assistant Professor",
+    "department": "CSE (AI & ML)",
+    "college": "Example College of Engineering & Technology",
+    "date_of_birth": "1986-01-01",
+    "date_of_joining": "2020-01-01",
+    "experience_text": "5.0 years",
+    "experience_years": 5.0,
+    "email": "faculty.example@example.edu",
+    "phone": "+91 9000000001",
+    "qualifications": [
+      {
+        "degree": "Ph.D",
+        "specialization": "CSE",
+        "class": null,
+        "marks_percent": null,
+        "year": 2020,
+        "institution": "Example University"
+      }
+    ],
+    "research_publications": {
+      "international_journals": 5,
+      "scopus": 2
+    },
+    "memberships_roles": [],
+    "organized_events_count": 1,
+    "awards": [],
+    "courses": [
+      "Deep Learning",
+      "Cloud Computing"
+    ]
+  }
+]
