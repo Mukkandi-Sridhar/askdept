@@ -20,3 +20,9 @@ students_data_new.csv
 students_data*.csv
 error_traceback.log
 faculty_data.json
+
+# Expo film build outputs
+promo/node_modules/
+promo/*.mp4
+promo/stills/
+promo/footage/

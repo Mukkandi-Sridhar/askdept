@@ -159,7 +159,7 @@ def _compute_faculty_alert() -> str | None:
 
     try:
         from openai import OpenAI
-        client = OpenAI(api_key=settings.openai_api_key)
+        client = OpenAI(api_key=settings.openai_api_key, timeout=10, max_retries=1)
         response = client.chat.completions.create(
             model="gpt-4o-mini",
             messages=[

@@ -182,7 +182,9 @@ def _search_resumes(query: str, role: str = "student", k: int = 5) -> list[dict[
     metadatas = (result.get("metadatas") or [[]])[0]
     distances = (result.get("distances") or [[]])[0]
     faculty_view = normalize_role(role) in FACULTY_ROLES
-    matches: list[dict[str, Any]] = []
+    # One entry per student (best chunk first, up to 2 snippets): callers count results as
+    # students, so returning raw chunks over-counted students with several matching chunks.
+    by_student: dict[str, dict[str, Any]] = {}
 
     for text, metadata, distance in zip(documents, metadatas, distances):
         distance_value = float(distance)
@@ -192,19 +194,28 @@ def _search_resumes(query: str, role: str = "student", k: int = 5) -> list[dict[
         display_text = str(text or "")
         if not faculty_view:
             display_text = _strip_resume_pii(display_text)[:200]
+        key = str(metadata.get("reg_no") or metadata.get("student_name") or "")
+        if key in by_student:
+            snippets = by_student[key]["snippets"]
+            if len(snippets) < 2:
+                snippets.append(display_text)
+            continue
+        if len(by_student) >= k:
+            continue
         item = {
             "student_name": metadata.get("student_name", "Student"),
             "reg_no": metadata.get("reg_no", ""),
-            "text": display_text,
+            "snippets": [display_text],
             "score": round(max(0.0, 1.0 - distance_value), 4),
             "chunk_index": metadata.get("chunk_index"),
         }
         if faculty_view:
             item["source"] = metadata.get("source", "")
-        matches.append(item)
-        if len(matches) >= k:
-            break
+        by_student[key] = item
 
+    matches = list(by_student.values())
+    for item in matches:
+        item["text"] = " … ".join(item.pop("snippets"))
     return matches
 
 

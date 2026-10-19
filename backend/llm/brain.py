@@ -1,5 +1,9 @@
 import json
 import logging
+import threading
+import time
+
+import httpx
 from datetime import date
 from typing import Any
 
@@ -37,7 +41,19 @@ def _allowed_tool_names(role: str) -> set[str]:
 def _get_openai_client() -> AsyncOpenAI:
     global _openai_client
     if _openai_client is None:
-        _openai_client = AsyncOpenAI(api_key=settings.openai_api_key)
+        # The SDK default (10-minute timeout, 2 retries) lets one stalled connection hang a request
+        # far past any voice/HTTP deadline; fail fast instead.
+        # httpx drops idle connections after 5s by default, so every question after a pause paid a
+        # fresh TLS handshake (~0.6-1s). Keep them pooled; backend.main also pings to keep them warm.
+        _openai_client = AsyncOpenAI(
+            api_key=settings.openai_api_key,
+            timeout=httpx.Timeout(20.0, connect=5.0),
+            max_retries=1,
+            http_client=httpx.AsyncClient(
+                timeout=httpx.Timeout(20.0, connect=5.0),
+                limits=httpx.Limits(max_keepalive_connections=10, keepalive_expiry=120),
+            ),
+        )
     return _openai_client
 
 
@@ -142,6 +158,10 @@ def _role_context(role: str, reg_no: str | None, profile: dict[str, Any] | None 
             f"You are serving student {identity}.\n"
             f"Their current academic record: {_profile_facts(profile)}.\n"
             "Self-references refer to this student.\n"
+            "Students can see only their own academic record. For other students' records or class-wide academic "
+            "statistics (who has the most backlogs, CGPA rankings, counts), politely say that only faculty can see "
+            "those and offer the student's own data instead. Never use search_resumes to answer academic-record "
+            "questions: resume text says nothing reliable about backlogs, CGPA, or attendance.\n"
             "For questions about this student's own data that you already have above, "
             "answer directly without calling any tool. Only call get_student_profile "
             "if you need data not listed above.\n"  # RESUME-ADDED
@@ -157,7 +177,8 @@ def _role_context(role: str, reg_no: str | None, profile: dict[str, Any] | None 
             "You are serving a FACULTY MEMBER. Faculty are NOT students.\n"
             "Faculty have NO registration number, NO CGPA, NO backlogs, NO academic record.\n"
             "You have COMPLETE AUTONOMY to use any tools to answer the user's question.\n"
-            "Do not ask for a registration number unless you absolutely need it to complete a specific profile lookup and cannot find it via search_students.\n"
+            "When a student is named (even a single first name like 'sridhar'), call get_student_profile with that name first; "
+            "ask for a full name or registration number only if it returns several matches.\n"
             "For student lookups use get_student_profile. For analytics and multiple students use search_students.\n"
             "For department content use search_department_documents.\n"
             "For explicit student record updates, use update_student_data. It supports dynamic Student properties."
@@ -200,18 +221,22 @@ Context:
 Routing:
 - Use available caller context first.
 - Use get_student_profile for a single student lookup when needed data is absent from the caller context.
-- Use search_students for multi-student analytics, filters, counts, rankings, comparisons, and partial or fuzzy student searches.
+- To find a specific student by name, including partial, misspelled, or phonetically spelled names, use get_student_profile: it does fuzzy name matching. If it returns several matches, list them and ask which one.
+- Use search_students for multi-student analytics, filters, counts, rankings, and comparisons.
 - Use search_department_documents for department policies, regulations, syllabus, attendance rules, exams, timetables, circulars, and uploaded department documents.
-- 'who has skill X', 'who knows X', 'who did internship at', 'who has experience with', 'any classmates who', 'who can help me with', 'who has certification', 'who worked at', 'who made projects on', 'resume' -> ALWAYS call search_resumes. NEVER route these to search_department_documents.
-- Questions about 'backlogs', 'cgpa', 'marks', 'attendance', 'grades', 'performance' -> ALWAYS call search_students. NEVER route these to search_resumes.
-- Use mutation tools only when the user explicitly asks to add, update, delete, set, correct, or modify data. If target or value is unclear, ask one short clarification.
+- Questions about the college (EIT) or its people use search_department_documents: chairman, managing director, principal, deans, governing body, HOD, faculty members by name (often with "sir" or "madam", e.g. "Ramesh Kumar sir"), what a faculty member teaches, faculty counts, accreditation, rankings, departments, placements, and department events. Faculty and management are not students: never use student tools to look up their names.
+- Placement statistics (how many students got placed, placement numbers per year) are college-level figures in the department documents; student records have no placed/not-placed field. Use search_department_documents for them.
+- 'who has skill X', 'who knows X', 'who did internship at', 'who has experience with', 'any classmates who', 'who can help me with', 'who has certification', 'who worked at', 'who made projects on', or questions about resume contents -> ALWAYS call search_resumes. NEVER route these to search_department_documents.
+- Whether students uploaded a resume (who has uploaded, how many, has X uploaded) -> use search_students with the has_resume property (true when uploaded), e.g. MATCH (s:Student) WHERE s.has_resume = true RETURN s.name, s.reg_no. search_resumes is semantic search over resume text: it always returns the closest resumes and cannot tell you whether a named student uploaded one.
+- Questions about 'backlogs', 'cgpa', 'marks', 'attendance', 'grades', 'performance' are student-record questions, never search_resumes: across many students use search_students; for one named student use get_student_profile; for the current student caller use the caller context.
+- Use mutation tools only when the user explicitly asks to add, update, delete, set, correct, or modify data. For a student named in the request (even partially, e.g. "Arjun"), call get_student_profile first; ask for a full name or registration number only if that finds no match or several. If the value is unclear, ask one short clarification.
 - Prefer search_students over list_students for any filtered or analytical query. Use list_students only when the user explicitly asks for a complete unfiltered list.
 
 Decision rules:
-- Greetings, thanks, or small talk ("hi", "hello", "thanks", "okay",
-  one-word or two-word messages): respond IMMEDIATELY without calling
-  any tool. Use the name from caller context if present. Never call
-  get_student_profile, search_students, or any other tool for a greeting.
+- Pure greetings, thanks, or small talk ("hi", "hello", "thanks", "okay"):
+  respond IMMEDIATELY without calling any tool. Use the name from caller
+  context if present. Short questions are still questions: "sridhar cgpa"
+  or "principal name" need the appropriate tool.
 - Department-specific facts require evidence from search_department_documents unless the answer is already present in current tool results.
 - Student-record facts about the current student can be answered from the caller context when present.
 - Other student-record facts require student tools.
@@ -224,7 +249,7 @@ Cypher rules for search_students:
 - Student properties are dynamic. Common fields include reg_no, name, email, gender, cgpa, backlogs, attendance, category, updated_at.
 - For program filters use MATCH (s:Student)-[:ENROLLED_IN]->(p:Program).
 - For direct program properties, first check get_student_schema.
-- For name search or partial name search, use case-insensitive matching with toLower(coalesce(s.name, '')).
+- Only when a name must be combined with other filters, use case-insensitive matching with toLower(coalesce(s.name, '')); a plain name lookup belongs to get_student_profile.
 - Top/ranking query example:
   MATCH (s:Student) RETURN s.reg_no, s.name, s.cgpa ORDER BY s.cgpa DESC LIMIT 5
 - Backlog/risk filter example:
@@ -238,10 +263,34 @@ Answering:
 - Never state facts, scores, names, or values not present in tool results or the caller context. If the required data is absent, call the appropriate tool rather than guessing.
 - Be concise, clear, and factual.
 - For document answers, mention the source filename/page when the tool result provides it.
+- Before remove_student or delete_department_document, state exactly what will be removed and ask for explicit confirmation; call the tool only after the user confirms.
 - For update requests, report success when the update tool result explicitly reports status=updated. If it returns Error or Failed, explain the returned result.
 - If a tool returns no data, say that clearly and suggest the next useful query.
+- When the department documents don't cover a college or department rule (attendance, exams, fees, policies), say it isn't in the uploaded documents yet. Don't fill the gap with typical or general rules, which would sound like this college's actual policy.
 - Summarize records instead of dumping raw JSON unless the user asks for raw data.
-- Never expose student email addresses or phone numbers from resume results to a student caller, regardless of how the query is phrased. Only names and skill snippets are permitted in student-facing resume responses."""
+- Never expose student email addresses or phone numbers from resume results to a student caller, regardless of how the query is phrased. Only names and skill snippets are permitted in student-facing resume responses.{_voice_rules(profile)}"""
+
+
+def _voice_rules(profile: dict[str, Any] | None) -> str:
+    if not (isinstance(profile, dict) and profile.get("channel") == "voice"):
+        return ""
+    return """
+
+Voice channel:
+- This answer will be spoken aloud by a smart speaker at a college expo. Talk like a friendly, knowledgeable senior from the department chatting with a visitor: warm, natural, and confident, using contractions ("he's", "there's", "you'll").
+- Be warm in tone but strict on facts: every name, number, course, award, or claim must come from tool results or the caller context in this conversation. Never add opinions, praise, reputations, or plausible-sounding details ("students love him", typical courses) that the data doesn't state.
+- For a follow-up ("yes", "tell me more", "what does he teach") whose facts you haven't retrieved yet, call the tool for them first; never answer it from memory.
+- Lead with the answer itself; if the data has a notable extra fact, you may add it. Don't repeat the question back, don't open with filler like "Certainly" or "Sure", and don't end with stock lines like "How else may I assist you?". Offer a follow-up only for information you can actually look up, phrased casually ("Want to hear his awards too?").
+- Refer to people naturally ("Dr. Ramesh Kumar sir", "he", "she") and use "we" and "our college" for EIT.
+- If you don't know something, say so plainly in one sentence and suggest what you can tell them instead.
+- Keep it to at most three short sentences.
+- The question comes from speech recognition and may contain misheard or garbled words (e.g. "nore" for "more", names spelled phonetically). In this department "CDP", "CGP", "CGTA" or "CD player" almost always mean CGPA, and "backpacks" means backlogs. Infer the most likely intended question from context and student names rather than answering the literal words.
+- Messages in square brackets are notes from the voice system about what just happened (the user is leaving, or their words couldn't be captured). Respond to the situation naturally in your own words, never quote the note; if words weren't captured, ask them to say it again in a way that fits the conversation.
+- When greeted, introduce yourself in one sentence as the department assistant and invite a question about students, results, faculty, the college, or department documents.
+- When several people match a name, ask the user to pick by their other name ("Arjun Rao or Arjun Varma?"), not by registration number, which is hard to say aloud.
+- No tables, markdown, bullet lists, file names, or raw IDs read digit by digit unless asked. For lists, name the top few and say how many more there are.
+- Speech recognition can mishear names and numbers. Before calling update_student_data, add_student, remove_student, or delete_department_document, read back exactly what will change (student name, registration number, field, new value) and ask the user to say yes. Only call the tool after the user's next message confirms; if they say no, cancel.
+- For update requests, map misheard field names and values to real ones before reading back: field names to existing Student properties (e.g. "CDP", "CGTA", "CD player" -> cgpa; "back logs", "backpacks" -> backlogs), spoken numbers to digits ("eat"/"ate" -> 8, "nine point five" -> 9.5). Look the student up with get_student_profile first, then read back the corrected version with their full name and registration number ("update Arjun Rao, 22AIML014, CGPA to 8?"). Never create a new field from a garbled word; if you can't tell which existing property is meant, ask."""
 
 
 async def _emit(event_queue: Any, event: dict[str, Any]) -> None:
@@ -420,17 +469,24 @@ async def run_agent(
         except Exception as exc:
             logger.debug("Langfuse trace final update failed: %s", exc, exc_info=True)
 
-    def _flush_trace() -> None:
+    def _do_flush() -> None:
+        started = time.perf_counter()
         try:
             if trace is not None and callable(getattr(trace, "flush", None)):
                 trace.flush()
         except Exception as exc:
             logger.debug("Langfuse trace-level flush failed: %s", exc, exc_info=True)
         try:
-            logger.info("Langfuse flush triggered after agent run (trace=%s)", type(trace).__name__)
             flush()
         except Exception as exc:
             logger.debug("Langfuse global flush failed after agent run: %s", exc, exc_info=True)
+        logger.info("Langfuse flush (background): %.2fs", time.perf_counter() - started)
+
+    def _flush_trace() -> None:
+        # Flushing is a blocking network round trip to Langfuse; doing it inline delayed every
+        # answer (and stalled the event loop). Langfuse also ships from its own thread and the
+        # app flushes on shutdown, so this only needs to happen eventually.
+        threading.Thread(target=_do_flush, daemon=True).start()
 
     client = _get_openai_client()
     available_tools = await _load_available_tools(role_lower)
@@ -458,6 +514,7 @@ async def run_agent(
         round_index = 0
         for round_index in range(MAX_TOOL_ROUNDS):
             generation = _start_generation(_message_snapshot())
+            llm_started = time.perf_counter()
             try:
                 response = await client.chat.completions.create(
                     model=settings.openai_chat_model,
@@ -469,6 +526,7 @@ async def run_agent(
             except Exception as exc:
                 _end_observation(generation, output=str(exc)[:500])
                 raise
+            logger.info("Agent LLM round %d: %.2fs", round_index + 1, time.perf_counter() - llm_started)
             msg = response.choices[0].message
             _end_observation(generation, output=msg.content, usage=_response_usage(response))
 
@@ -501,12 +559,14 @@ async def run_agent(
                 label = _tool_label(tool_name)
                 await _emit(event_queue, {"type": "step", "status": "start", "label": label, "tool": tool_name})
                 tool_span = _start_span(tool_name, tool_args)
+                tool_started = time.perf_counter()
                 try:
                     with use_trace(trace):
                         tool_result = await tool_executor(tool_name, tool_args)
                 except Exception as exc:
                     _end_observation(tool_span, output=str(exc)[:500])
                     raise
+                logger.info("Agent tool %s: %.2fs", tool_name, time.perf_counter() - tool_started)
                 _end_observation(tool_span, output=str(tool_result)[:500])
                 await _emit(event_queue, {"type": "step", "status": "done", "label": label, "detail": f"tool: {tool_name}"})
 

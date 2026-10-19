@@ -5,9 +5,10 @@ import traceback
 from pathlib import Path
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, Response, Header
+from fastapi import FastAPI, HTTPException, Request, Response, Header
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.routing import Route
 from fastapi.staticfiles import StaticFiles
 
 from backend.api.chat import router as chat_router
@@ -16,11 +17,29 @@ from backend.api.upload import router as upload_router
 from backend.api.admin import router as admin_router
 from backend.api.observability import router as observability_router
 from backend.api.resume import router as resume_router  # RESUME-ADDED
+from backend.api.alexa import router as alexa_router
 from backend.auth.firebase_auth import verify_firebase_token
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+async def _keep_openai_connections_warm(interval_seconds: float = 30.0) -> None:
+    """Ping OpenAI on the pooled chat and embedding connections so a question arriving after a quiet
+    spell doesn't pay a TLS handshake (~0.6-1s each) inside Alexa's ~8s budget. Model lookups are
+    free; the embedding ping costs a negligible fraction of a cent per day."""
+    from backend.llm.brain import _get_openai_client
+    from backend.rag.embeddings import get_embeddings
+    from backend.core.config import settings
+
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            await _get_openai_client().models.retrieve(settings.openai_chat_model)
+            await asyncio.to_thread(get_embeddings().embed_query, "ping")
+        except Exception as exc:
+            logger.debug("OpenAI keep-warm ping failed: %s", exc)
+
 
 # Diagnostic Middleware to catch low-level 500 errors
 @asynccontextmanager
@@ -55,7 +74,6 @@ async def lifespan(app: FastAPI):
     # request for any role does not pay the list_tools() cost.
     try:
         from backend.llm.brain import _load_available_tools
-        import asyncio
         await asyncio.gather(
             _load_available_tools("student"),
             _load_available_tools("faculty"),
@@ -65,7 +83,25 @@ async def lifespan(app: FastAPI):
         logger.info("MCP tools cache pre-warmed for all roles.")
     except Exception as exc:
         logger.warning("MCP tools cache pre-warm failed: %s", exc)
+
+    # Warm the data paths so the first real question doesn't pay cold-start cost
+    # (Chroma client + embedding model + first embedding call, Neo4j connection pool):
+    # several seconds cold vs. well under one warm, which matters for Alexa's ~8s budget.
+    try:
+        from backend.rag.retrieve import retrieve_documents
+        from backend.database.neo4j_client import db_client
+        await asyncio.gather(
+            retrieve_documents("warm up", role="faculty"),
+            asyncio.to_thread(db_client.query_students, "MATCH (s:Student) RETURN count(s) AS n"),
+            return_exceptions=True,
+        )
+        logger.info("RAG and Neo4j paths pre-warmed.")
+    except Exception as exc:
+        logger.warning("RAG/Neo4j pre-warm failed: %s", exc)
+
+    keep_warm_task = asyncio.create_task(_keep_openai_connections_warm())
     yield
+    keep_warm_task.cancel()
     # Shutdown
     logger.info("Shutting down Application...")
     from backend.core.observability import flush_on_shutdown
@@ -118,23 +154,70 @@ def get_mcp_app():
 async def _require_mcp_auth(authorization: str | None) -> None:
     await asyncio.to_thread(verify_firebase_token, authorization)
 
+async def _resolve_mcp_actor(authorization: str | None) -> None:
+    """Verify the token and bind (uid, role, reg_no) into the MCP tool-call
+    contextvar for the lifetime of this connection's protocol loop, so
+    process_tool_call enforces RBAC using the caller's real identity instead
+    of the 'system' default. Must run in the same task that then calls
+    mcp_app.run(...), since that is where tool calls are actually dispatched.
+    """
+    from backend.mcp.server import set_mcp_actor_context
+    from backend.auth.firebase_auth import dev_profile_from_auth_user
+    from backend.core.policy import normalize_role
+    from backend.database.neo4j_client import db_client
+
+    auth_user = await asyncio.to_thread(verify_firebase_token, authorization)
+    profile = dev_profile_from_auth_user(auth_user)
+    role = normalize_role(auth_user.role_hint, default="")
+    reg_no = auth_user.reg_no_hint
+
+    if profile is not None:
+        role = normalize_role(profile.get("role"), default=role)
+        reg_no = profile.get("reg_no", reg_no)
+    elif not role or (role == "student" and not reg_no):
+        db_profile = await asyncio.to_thread(db_client.get_user_profile, auth_user)
+        role = normalize_role((db_profile or {}).get("role"), default=role)
+        reg_no = reg_no or (db_profile or {}).get("reg_no")
+
+    set_mcp_actor_context(
+        auth_user.uid,
+        role,
+        str(reg_no).strip().upper() if reg_no else None,
+    )
+
 @app.get("/mcp/sse")
 async def handle_sse(request: Request, authorization: str | None = Header(default=None)):
-    await _require_mcp_auth(authorization)
+    await _resolve_mcp_actor(authorization)
     sse = getattr(request.app.state, "sse", None)
     if not sse:
         return Response("SSE Transport not available", status_code=503)
     mcp_app = get_mcp_app()
     async with sse.connect_sse(request.scope, request.receive, request._send) as (read_stream, write_stream):
         await mcp_app.run(read_stream, write_stream, mcp_app.create_initialization_options())
+    # The SSE response was already streamed over the raw ASGI send; this empty Response
+    # just satisfies FastAPI's return-value handling.
+    return Response()
 
-@app.post("/mcp/messages")
-async def handle_messages(request: Request, authorization: str | None = Header(default=None)):
-    await _require_mcp_auth(authorization)
-    sse = getattr(request.app.state, "sse", None)
-    if not sse:
-        return Response("SSE Transport not available", status_code=503)
-    await sse.handle_post_request(request.scope, request.receive, request._send)
+
+class _MCPMessagesEndpoint:
+    """Raw ASGI endpoint: SseServerTransport.handle_post_message writes its own HTTP response,
+    which a normal FastAPI route can't wrap without sending a second one."""
+
+    async def __call__(self, scope, receive, send) -> None:
+        request = Request(scope, receive)
+        try:
+            await _require_mcp_auth(request.headers.get("authorization"))
+        except HTTPException as exc:
+            await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(scope, receive, send)
+            return
+        sse = getattr(request.app.state, "sse", None)
+        if not sse:
+            await Response("SSE Transport not available", status_code=503)(scope, receive, send)
+            return
+        await sse.handle_post_message(scope, receive, send)
+
+
+app.router.routes.append(Route("/mcp/messages", endpoint=_MCPMessagesEndpoint(), methods=["POST"]))
 
 app.include_router(chat_router)
 app.include_router(me_router)
@@ -142,6 +225,7 @@ app.include_router(upload_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
 app.include_router(observability_router)
 app.include_router(resume_router)  # RESUME-ADDED
+app.include_router(alexa_router)
 
 app.mount("/frontend", StaticFiles(directory=str(FRONTEND_DIR)), name="frontend")
 

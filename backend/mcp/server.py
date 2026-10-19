@@ -1,6 +1,7 @@
 import json
 import logging
 import asyncio
+import contextvars
 from pathlib import Path
 
 from mcp.server import Server
@@ -25,6 +26,19 @@ logger = logging.getLogger("academic-mcp")
 
 # Create the MCP Server
 app = Server("academic-mcp")
+
+# Identity of the caller driving the current MCP protocol session (SSE/messages
+# transport). handle_call_tool() has no direct access to the HTTP request, so
+# backend.main sets this once per connection, right after verifying the
+# Firebase token, and the contextvar carries it through to every tool call
+# made on that connection/task.
+_ACTOR_CONTEXT: contextvars.ContextVar[tuple[str, str, str | None]] = contextvars.ContextVar(
+    "mcp_actor_context", default=("internal", "system", None)
+)
+
+
+def set_mcp_actor_context(uid: str, role: str, reg_no: str | None) -> None:
+    _ACTOR_CONTEXT.set((uid, role, reg_no))
 SUPPORTED_DOCUMENT_EXTENSIONS = {".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".txt", ".csv", ".jpg", ".jpeg", ".png"}  # FIXED: list every upload extension supported by ingestion.
 
 @app.list_resources()
@@ -94,7 +108,7 @@ async def list_tools() -> list[Tool]:
             inputSchema={
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "The natural language query to search for"}
+                    "query": {"type": "string", "description": "The user's full question in natural language, e.g. 'who is the principal of EIT', not a single keyword"}
                 },
                 "required": ["query"]
             }
@@ -235,7 +249,14 @@ async def list_tools() -> list[Tool]:
 @app.call_tool()
 async def handle_call_tool(name: str, arguments: dict | None) -> list[TextContent | ImageContent | EmbeddedResource]:
     """Execute an academic tool (MCP entry point)."""
-    return await process_tool_call(name, arguments or {})
+    actor_uid, actor_role, actor_reg_no = _ACTOR_CONTEXT.get()
+    return await process_tool_call(
+        name,
+        arguments or {},
+        actor_uid=actor_uid,
+        actor_role=actor_role,
+        actor_reg_no=actor_reg_no,
+    )
 
 
 async def _normalize_update_arguments(arguments: dict) -> tuple[str, dict[str, object], str | None]:
@@ -279,14 +300,22 @@ async def process_tool_call(
     *,
     actor_uid: str = "internal",
     actor_role: str = "system",
+    actor_reg_no: str | None = None,
+    prefetched_documents: list[dict] | None = None,
 ) -> list[TextContent | ImageContent | EmbeddedResource]:
-    """Internal logic for executing tools, shared by MCP and Graph."""
+    """Internal logic for executing tools, shared by MCP and Graph.
+
+    RBAC is enforced here, at the tool boundary itself, so it applies
+    uniformly whether the call arrives from the internal chat agent or
+    directly over the MCP protocol (/mcp/sse, /mcp/messages).
+    """
     try:
         arguments = dict(arguments or {})
         arguments.pop("_actor_uid", None)
         arguments.pop("_role", None)
         arguments.pop("role", None)
         role = normalize_role(actor_role, default="system")
+        reg_no = str(actor_reg_no).strip().upper() if actor_reg_no else None
 
         def _forbidden(message: str = "Permission denied for this tool.") -> list[TextContent]:
             return [TextContent(type="text", text=message)]
@@ -295,11 +324,21 @@ async def process_tool_call(
             if not check:
                 return _forbidden()
             return None
-        
+
         if name == "get_student_profile":
             query = arguments.get("query", "").strip()
             if not query:
                 return [TextContent(type="text", text="Error: Query required.")]
+
+            if role == "student":
+                if not reg_no:
+                    return _forbidden("Permission denied: your student profile is not linked.")
+                requested = query.strip().upper()
+                if requested and requested != reg_no and any(ch.isdigit() for ch in requested):
+                    return _forbidden("Permission denied: You can only access your own academic records.")
+                # Ownership enforcement: a student's profile lookups are always forced to self,
+                # whether they searched by reg-no or by (their own) name.
+                query = reg_no
 
             results = await asyncio.to_thread(db_client.find_student_by_query, query)
             if not results:
@@ -326,7 +365,9 @@ async def process_tool_call(
             if not query:
                 return [TextContent(type="text", text="Error: Query required.")]
             
-            docs = await retrieve_documents_from_rag(query, role=role)  # FIXED: await async RAG retrieval from the MCP handler.
+            # A search already run in parallel for this question is reused; if it found nothing, search
+            # again with the agent's (often better-phrased) query.
+            docs = prefetched_documents or await retrieve_documents_from_rag(query, role=role)
             if not docs:
                 return [TextContent(type="text", text="No relevant documents found.")]
             
@@ -467,6 +508,13 @@ async def process_tool_call(
                 return [TextContent(type="text", text="Error: query required.")]  # RESUME-ADDED
             from backend.api.resume import _search_resumes  # RESUME-ADDED
             results = await asyncio.to_thread(_search_resumes, query, role=role, k=5)  # RESUME-ADDED
+            # Semantic search always returns the nearest resumes, even when the query names a student
+            # who never uploaded one; report named students' actual upload status so it isn't misattributed.
+            named = await asyncio.to_thread(db_client.find_student_by_query, query)
+            named_students = [
+                {"name": s.get("name"), "reg_no": s.get("reg_no"), "has_uploaded_resume": bool(s.get("has_resume"))}
+                for s in named[:5]
+            ]
             if not results:  # RESUME-ADDED
                 return [TextContent(  # RESUME-ADDED
                     type="text",  # RESUME-ADDED
@@ -486,6 +534,12 @@ async def process_tool_call(
                 ),  # RESUME-ADDED
                 "results": results,  # RESUME-ADDED
             }  # RESUME-ADDED
+            if named_students:
+                payload["named_students"] = named_students
+                payload["attribution"] = (
+                    "Each result belongs only to its student_name. A named student with "
+                    "has_uploaded_resume=false has no resume; never attribute other students' results to them."
+                )
             return [TextContent(type="text", text=json.dumps(payload, indent=2, default=str))]  # RESUME-ADDED
 
         raise ValueError(f"Unknown tool: {name}")

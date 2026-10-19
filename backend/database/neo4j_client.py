@@ -1,3 +1,4 @@
+import difflib
 import logging
 import re
 import time
@@ -224,11 +225,44 @@ class Neo4jClient:
                     ORDER BY toLower(s.name) ASC
                     LIMIT 10
                     """
-                    fallback_results = session.run(fallback_q, tokens=tokens)
-                    return [r["data"] for r in fallback_results]
+                    fallback_records = [r["data"] for r in session.run(fallback_q, tokens=tokens)]
+                    if fallback_records:
+                        return fallback_records
+
+                    return self._fuzzy_name_matches(session, tokens)
             except Exception as e:
                 logger.error(f"Neo4j name search error: {e}")
                 return []
+
+    def _fuzzy_name_matches(self, session, tokens: list[str], cutoff: float = 0.75) -> list[dict[str, Any]]:
+        """Spelling-similarity match for misheard/misspelled names (voice: 'vansi' -> 'Vamsi')."""
+        rows = session.run("MATCH (s:Student) RETURN s.reg_no AS reg_no, toLower(coalesce(s.name, '')) AS lname")
+        scored: list[tuple[float, str]] = []
+        for row in rows:
+            words = [t for t in re.split(r"[^a-z0-9]+", row["lname"]) if t]
+            # Speech often fuses adjacent names ("Sai Teja" -> "saiteja", "Venkata Sai Teja" ->
+            # "venkatasaiteja"), so also compare against joined runs of two and three words.
+            name_tokens = (
+                [t for t in words if len(t) >= 3]
+                + [a + b for a, b in zip(words, words[1:])]
+                + [a + b + c for a, b, c in zip(words, words[1:], words[2:])]
+            )
+            best = max(
+                (difflib.SequenceMatcher(None, q, n).ratio() for q in tokens for n in name_tokens),
+                default=0.0,
+            )
+            if best >= cutoff:
+                scored.append((best, row["reg_no"]))
+        if not scored:
+            return []
+        scored.sort(key=lambda item: item[0], reverse=True)
+        reg_nos = [reg_no for _score, reg_no in scored[:10]]
+        records = session.run(
+            "MATCH (s:Student) WHERE s.reg_no IN $reg_nos RETURN s { .* } AS data",
+            reg_nos=reg_nos,
+        )
+        by_reg = {r["data"].get("reg_no"): r["data"] for r in records}
+        return [by_reg[reg_no] for reg_no in reg_nos if reg_no in by_reg]
 
     def get_student_data(self, reg_no: str) -> dict[str, Any] | None:
         """Fetch a specific student by Registration Number including Program."""

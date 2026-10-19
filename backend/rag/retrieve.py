@@ -12,12 +12,22 @@ from backend.rag.embeddings import get_embeddings
 
 logger = logging.getLogger(__name__)
 
+# exp(-L2) similarity floor. Short spoken questions ("who is the principal") score ~0.32-0.34
+# against the right section, so 0.35 dropped correct answers; the reranker orders what passes.
+MIN_SIMILARITY = 0.28
+# One-word queries ("principal") embed poorly (~0.24 even for the right section); accept a weaker
+# vector match when the chunk literally contains a query term.
+MIN_KEYWORD_SIMILARITY = 0.2
+
 # Load reranker at module import - runs once when server starts
 _reranker = None
 try:
     from sentence_transformers import CrossEncoder
 
     _reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+    # The first predict initializes the device kernels (~1-2s, vs ~0.01s after); pay it at startup
+    # instead of on the first user question, which matters for Alexa's ~8s response budget.
+    _reranker.predict([("warm up", "warm up")], show_progress_bar=False)
     logger.info("Cross-encoder reranker loaded successfully")
 except Exception as exc:
     logger.warning("Reranker load failed, reranking disabled: %s", exc)
@@ -29,7 +39,7 @@ async def _rerank(query: str, docs: list[dict]) -> list[dict]:  # FIXED: make re
         return docs
     try:
         pairs = [(query, doc["text"]) for doc in docs]
-        scores = await asyncio.to_thread(_reranker.predict, pairs)  # FIXED: run blocking CrossEncoder prediction in a worker thread.
+        scores = await asyncio.to_thread(_reranker.predict, pairs, show_progress_bar=False)
         for doc, score in zip(docs, scores):
             doc["rerank_score"] = round(float(score), 4)
         reranked = sorted(
@@ -191,11 +201,12 @@ async def retrieve_documents(query: str, k: int = 3, role: str = "student", trac
                 continue
 
             similarity = _similarity_from_distance(distance)
-            if similarity is not None and similarity < 0.35:  # FIXED: adjust threshold for exp(-L2) similarity scale.
-                continue
             matched_terms = sorted(
                 term for term in query_terms if term in text.lower()
             )
+            min_similarity = MIN_KEYWORD_SIMILARITY if matched_terms else MIN_SIMILARITY
+            if similarity is not None and similarity < min_similarity:
+                continue
 
             candidate_docs.append(  # FIXED: collect candidates before async reranking.
                 {

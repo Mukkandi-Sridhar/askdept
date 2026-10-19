@@ -404,3 +404,7 @@ Every response must go through `build_response()` and follow this shape:
 - Student data is not stored in Chroma.
 - Structured facts come from Firestore in production.
 - PDF/circular/syllabus answers come from RAG.
+
+## Voice assistant (Amazon Alexa / Echo Show)
+
+The platform also runs as a hands-free voice assistant on Echo Show: free-form questions, role-based answers in ~2 s, and voice updates with spoken confirmation. See **[alexa/README.md](alexa/README.md)** for the architecture, engineering decisions and setup.

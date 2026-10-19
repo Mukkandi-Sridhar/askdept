@@ -53,5 +53,14 @@ class Settings:
     # Faculty tools feature flag
     enable_faculty_tools = os.getenv("ENABLE_FACULTY_TOOLS", "true").lower() == "true"
 
+    # Alexa skill (Echo Show voice front-end). Requests from any other skill ID are rejected.
+    alexa_skill_id = os.getenv("ALEXA_SKILL_ID", "").strip()
+    alexa_faculty_id = os.getenv("ALEXA_FACULTY_ID", "alexa_demo_faculty").strip()
+    alexa_faculty_name = os.getenv("ALEXA_FACULTY_NAME", "Faculty").strip()
+    # Alexa drops the request ~8s after sending it (incl. tunnel + network), so answers slower than this are delivered on a follow-up.
+    alexa_answer_wait_seconds = float(os.getenv("ALEXA_ANSWER_WAIT_SECONDS", "5.5"))
+    # Optional Amazon voice for Alexa replies (e.g. "Aditi" or "Raveena" for Indian English); empty = Alexa's own voice.
+    alexa_voice = os.getenv("ALEXA_VOICE", "").strip()
+
 
 settings = Settings()

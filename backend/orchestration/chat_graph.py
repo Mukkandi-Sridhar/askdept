@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -15,6 +16,7 @@ async def _tool_executor(
     uid: str | None = None,
     role: str | None = None,
     reg_no: str | None = None,
+    prefetched_documents: list[dict[str, Any]] | None = None,
 ) -> str:
     """Execute an agent-selected MCP tool with RBAC at the tool boundary."""
     from mcp.types import TextContent
@@ -41,6 +43,8 @@ async def _tool_executor(
         tool_args,
         actor_uid=actor_uid,
         actor_role=actor_role,
+        actor_reg_no=reg_no,
+        prefetched_documents=prefetched_documents,
     )
     texts = [item.text for item in results if isinstance(item, TextContent)]
     return "\n".join(texts)
@@ -57,7 +61,11 @@ async def run_chat_graph(
     profile: dict[str, Any] | None = None,
     session_id: str | None = None,
     event_queue=None,
+    document_prefetch: asyncio.Task | None = None,
 ) -> dict[str, Any]:
+    """document_prefetch: an already-running department-document search for this question,
+    started in parallel with the first LLM call. If the agent then calls
+    search_department_documents, it gets these results without waiting for a fresh search."""
     from backend.core.observability import new_trace
 
     actor_role = (role or "student").lower()
@@ -88,8 +96,20 @@ async def run_chat_graph(
         trace = None
 
     try:
+        prefetch_unused = document_prefetch is not None
+
         async def execute(tool_name: str, args: dict[str, Any]) -> str:
-            return await _tool_executor(tool_name, args, uid=uid, role=role, reg_no=reg_no)
+            nonlocal prefetch_unused
+            prefetched = None
+            if tool_name == "search_department_documents" and prefetch_unused:
+                prefetch_unused = False  # only the first search reuses it; later searches run fresh
+                try:
+                    prefetched = await document_prefetch
+                except Exception:
+                    prefetched = None
+            return await _tool_executor(
+                tool_name, args, uid=uid, role=role, reg_no=reg_no, prefetched_documents=prefetched
+            )
 
         result = await run_agent(
             query=original_message or query,
