@@ -64,6 +64,7 @@ A custom **Amazon Alexa skill** (Echo Show) that turns the Department of CSE (AI
 | [`backend/llm/brain.py`](../backend/llm/brain.py) | LLM agent loop and voice-specific rules (persona, grounding, mishearing map, confirmation flow). |
 | [`backend/mcp/server.py`](../backend/mcp/server.py) | MCP tool server with role-based permissions (student profile, search, documents, resumes, updates, audit log). |
 | [`backend/database/neo4j_client.py`](../backend/database/neo4j_client.py) | Student data access with fuzzy, speech-tolerant name matching. |
+| [`scripts/alexa_smoke_test.py`](../scripts/alexa_smoke_test.py) | Simulated Echo Show conversation for testing the voice flow end to end from the terminal. |
 | [`start_expo.sh`](../start_expo.sh) | One-command demo mode: pre-flight checks, backend, public HTTPS tunnel, keep-awake, prints the endpoint URL. |
 
 ---
@@ -86,6 +87,12 @@ A custom **Amazon Alexa skill** (Echo Show) that turns the Department of CSE (AI
    It prints a public URL such as `https://<random>.trycloudflare.com/alexa`.
 4. **Set the endpoint** in the console under Build → Endpoint → HTTPS. Paste the URL, choose the certificate option *"sub-domain of a domain that has a wildcard certificate"*, and save.
 5. Say **"Alexa, open Department Assistant."**
+
+To test the whole voice flow without an Echo or a tunnel (same handler as `/alexa`, minus Amazon's signature check; the default run never changes data):
+```bash
+.venv/bin/python scripts/alexa_smoke_test.py
+.venv/bin/python scripts/alexa_smoke_test.py "who knows python" "top 3 students by CGPA"
+```
 
 To regenerate the interaction model after editing carriers:
 ```bash
