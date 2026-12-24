@@ -1,410 +1,161 @@
-# Department AI MVP
+# Department AI
 
-This repository is now shaped around one production-style vertical slice:
+A question-answering assistant for a college department. Students ask about their own marks, backlogs and college rules. Faculty ask about the whole class, search resumes and update records. It works in the browser and on an Amazon Echo Show.
 
-- FastAPI backend
-- Firebase Authentication gate
-- Firestore-ready student data access
-- Local CSV fallback for development only
-- LLM-driven routing and response generation
-- Strict response builder
-- Student data validation before response
-- Tool timeouts
-- Structured request logging
-- PDF-only RAG with Chroma
-- Thin Gradio test UI
+It was built for the Department of CSE (AI & ML) at EIT, Sampletown. The student and faculty records it uses there are not in this repository.
 
-The goal is not to build every department feature at once. Phase 1 proves one safe flow end to end:
+![Login page](docs/login.png)
 
-```text
-Student logs in
-Frontend calls /chat
-Backend verifies identity
-Backend gets the student's reg_no
-Intent is detected
-Tool is called with timeout
-Response is validated and structured
-Request is logged
-JSON is returned
+## What you can ask
+
+| Question | Where the answer comes from |
+|---|---|
+| "Do I have any backlogs?" | the student's own record in Neo4j |
+| "Top 5 students by CGPA" | a read-only Cypher query, faculty only |
+| "What is the attendance rule?" | department documents, with file and page |
+| "Who knows Python?" | uploaded resumes |
+| "Update Arjun's attendance to 85" | a write to Neo4j, faculty only, recorded in the audit log |
+
+Students can only see their own record. In resume search they see classmates' names, register numbers and short snippets, with emails and phone numbers removed.
+
+## How it works
+
+```
+Browser ──► POST /chat  ──┐
+                          ├──► agent (OpenAI tool calling) ──► tools, checked by role
+Echo Show ─► POST /alexa ─┘                                      │
+                                         ┌───────────────┬───────┴───────┐
+                                         ▼               ▼               ▼
+                                   Neo4j: student   ChromaDB: docs   Firestore: roles,
+                                   records          and resumes      chats, audit log
 ```
 
-## Phase 1 Scope
+The model never touches a database directly. It picks from a fixed list of tools, and each tool checks the caller's role before it runs ([backend/mcp/server.py](backend/mcp/server.py)). The same tools are available to MCP clients at `/mcp/sse`, under the same checks.
 
-Supported questions:
-
-- "Do I have backlogs?"
-- "Do I have pending subjects?"
-- "What is my CGPA?"
-- "Am I placement ready?"
-- Department document/PDF questions after PDF upload
-- greetings and casual conversation such as "hi" or "hello"
-
-Not included yet:
-
-- Faculty flows
-- HOD analytics
-- Marks module
-- Multi-turn clarification sessions
-- Dashboards
-
-## Project Structure
-
-```text
-backend/
-  main.py                 FastAPI app
-  api/chat.py             /chat pipeline
-  api/upload.py           /upload_pdf endpoint
-  auth/firebase_auth.py   Firebase token verification and dev auth
-  database/firestore.py   Firestore access plus local CSV fallback
-  database/validation.py  Student data validation
-  llm/intent.py           Query normalization
-  llm/brain.py            LLM routing and answer generation
-  llm/responses.py        Single response builder
-  rag/                    PDF ingestion and retrieval
-  tools/tools.py          Phase 1 tool layer
-
-frontend/gradio_app.py    Thin UI that calls FastAPI
-frontend/firebase_app.js  Firebase Web SDK config for future browser auth
-scripts/import_students_to_firestore.py
-students_data_new.csv     Seed/local development data
-```
+Document search pulls the closest chunks from ChromaDB, and a small cross-encoder puts them in order. Documents marked faculty-only are left out of student results.
 
 ## Setup
 
-Python 3.10+ is recommended.
+You need Python 3.10 or newer, Neo4j 5, an OpenAI API key, and a Firebase project if you want the web login.
 
-Create a virtual environment and install dependencies:
+**1. Install**
 
 ```bash
-python -m venv .venv
-.venv\Scripts\activate
+git clone https://github.com/Mukkandi-Sridhar/Department_Rag-Mcp.git
+cd Department_Rag-Mcp
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
+cp .env.example .env
 ```
 
-Copy `.env.example` to `.env`.
+On Windows, activate with `.venv\Scripts\activate`. To read text from uploaded images, also install [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html).
 
-For local development against Firestore with dev tokens, use:
+**2. Start Neo4j**
 
-```env
-AUTH_MODE=dev
-DATA_BACKEND=firestore
-FIREBASE_SERVICE_ACCOUNT_PATH=C:\Users\sridh\Downloads\your-project-firebase-adminsdk-fbsvc-688bd70b2e.json
-GOOGLE_APPLICATION_CREDENTIALS=C:\Users\sridh\Downloads\your-project-firebase-adminsdk-fbsvc-688bd70b2e.json
-FIREBASE_PROJECT_ID=your-project
+If you don't have it already, Docker is the quickest way:
+
+```bash
+docker run -d --name neo4j -p 7474:7474 -p 7687:7687 -e NEO4J_AUTH=neo4j/choose-a-password neo4j:5
 ```
 
-In this mode, call `/chat` with:
+Put that password and your OpenAI key in `.env`.
 
-```text
-Authorization: Bearer dev:21XX1A0501
+**3. Load some data**
+
+```bash
+python scripts/migrate_to_neo4j.py
+python scripts/index_knowledge.py
 ```
 
-For production, use Firebase:
+The first command loads five made-up students from `students.example.csv`. For your own, make a CSV with the same columns and point `CSV_PATH` at it. The second indexes the college profile in `knowledge/`. If you copy `faculty_data.example.json` to `faculty_data.json` and fill it in, the faculty directory is indexed as well.
 
-```env
-AUTH_MODE=firebase
-DATA_BACKEND=firestore
-FIREBASE_SERVICE_ACCOUNT_PATH=C:\Users\sridh\Downloads\your-project-firebase-adminsdk-fbsvc-688bd70b2e.json
-GOOGLE_APPLICATION_CREDENTIALS=C:\Users\sridh\Downloads\your-project-firebase-adminsdk-fbsvc-688bd70b2e.json
-FIREBASE_PROJECT_ID=your-project
-FIREBASE_WEB_API_KEY=<firebase_web_api_key>
-```
+**4. Try it without Firebase**
 
-On Windows PowerShell, start the backend in real Firebase mode with:
-
-```powershell
-$env:AUTH_MODE="firebase"
-$env:DATA_BACKEND="firestore"
-uvicorn app:app --reload
-```
-
-Production mode requires real Firebase ID tokens and `users/{uid}` documents with
-`role` and `reg_no` fields. Dev mode skips `users/{uid}` and maps
-`Bearer dev:<reg_no>` directly to a synthetic student profile.
-
-Dev auth supports these local-only formats:
-
-```text
-Bearer dev:<reg_no>
-Bearer dev:student:<reg_no>
-Bearer dev:faculty:<faculty_id>
-Bearer dev:hod:<faculty_id>
-```
-
-## Run Backend
+Set `AUTH_MODE=dev` in `.env` and start the server:
 
 ```bash
 uvicorn app:app --reload
 ```
 
-Open the browser UI at:
-
-```text
-http://127.0.0.1:8000/
-```
-
-Health check:
+Then ask as a faculty member:
 
 ```bash
-GET http://127.0.0.1:8000/health
+curl -s http://127.0.0.1:8000/chat -H "Authorization: Bearer dev:FACULTY" -H "Content-Type: application/json" -d '{"message": "Top 3 students by CGPA", "stream": false}'
 ```
 
-Chat request:
+Use `dev:21XX1A0501` to ask as that student. In dev mode anyone who can reach the server can claim to be faculty, so keep it on your own machine.
+
+**5. Set up the web login**
+
+1. Create a Firebase project. Turn on Email/Password sign-in and Firestore.
+2. Download a service account key, keep it outside the repository, and set its path in `.env` along with the project ID.
+3. Replace the config in [frontend/js/firebase_app.js](frontend/js/firebase_app.js) with your own web app's config. The one there belongs to the original project.
+4. Publish [firestore.rules](firestore.rules) to your project. This matters: the backend reads each user's role from Firestore, and these rules stop users from changing it.
+5. Set `AUTH_MODE=firebase` and create accounts:
 
 ```bash
-POST http://127.0.0.1:8000/chat
-Authorization: Bearer dev:21XX1A0501
-Content-Type: application/json
-
-{
-  "message": "Do I have backlogs?"
-}
+python scripts/create_auth_user.py --role faculty --faculty-id F001 --email you@example.edu
+python scripts/create_auth_user.py --role student --reg-no 21XX1A0501 --email 21xx1a0501@example.edu
 ```
 
-Expected response shape:
+Each command prints a random password unless you pass `--password`. Restart the server and sign in at <http://127.0.0.1:8000>. To create accounts for a whole class from the CSV, use `scripts/setup_all_students.py`.
 
-```json
-{
-  "status": "answered",
-  "intent": "student_data_query",
-  "answer": "You currently have 0 backlogs.",
-  "data": {
-    "reg_no": "21XX1A0501",
-    "name": "Test Student",
-    "cgpa": 7.83,
-    "backlogs": 0,
-    "risk": "Medium",
-    "performance": "Good Performer",
-    "placement": "Placement possible after improvement"
-  },
-  "tool_used": "get_student_data",
-  "error": null,
-  "duration_ms": 120
-}
+**6. Set up Alexa**
+
+See [alexa/README.md](alexa/README.md).
+
+## Using it for another college
+
+EIT is still written into a few places:
+
+- the system prompt in `backend/llm/brain.py`
+- `knowledge/eit_college_profile.txt`, and the wording in `scripts/index_knowledge.py`
+- the `@example.edu` login shortcut in `frontend/js/login.js`
+- page titles and logos in `frontend/`
+
+Moving these into configuration would make a good first contribution.
+
+## Project layout
+
+```
+backend/
+  api/            HTTP endpoints: chat, uploads, resumes, admin, tracing, Alexa
+  auth/, core/    token checks, settings, roles, audit log
+  database/       Neo4j and Firestore access
+  llm/            the agent loop and its prompt
+  mcp/            the tools and their role checks
+  rag/            document parsing, indexing and search
+frontend/         plain HTML, CSS and JavaScript, served by the backend
+alexa/            Alexa interaction model and guide
+scripts/          data import, account setup, Alexa smoke test
+knowledge/        public facts about the college
+promo/            source of the department expo film
+tests/
 ```
 
-## Browser UI
+Interactive API docs are at `/docs` while the server is running.
 
-The FastAPI app now serves a simple browser client at `/` that:
-
-- signs in with Firebase email/password
-- loads `/me`
-- sends questions to `/chat`
-- uploads PDFs to `/upload_pdf`
-
-Use the reference student login after Firebase Email/Password is enabled:
-
-```text
-Email: student.test@example.edu
-Password: <student_login_code>
-```
-
-## Run Gradio Client
-
-Start the backend first, then:
+## Tests
 
 ```bash
-python frontend/gradio_app.py
+pip install -r requirements-dev.txt
+python -m pytest
 ```
 
-Use `dev:21XX1A0501` as the token in local development.
+The tests run offline and need no API keys. To try the voice flow against your real data, run `python scripts/alexa_smoke_test.py`.
 
-## Firebase Web Config
+## Known limits
 
-The browser Firebase config is stored in `frontend/firebase_app.js`. Use it later
-from a proper web frontend to sign in users and send Firebase ID tokens to
-`/chat`:
+- Answers come from a language model and can be wrong. Check anything important against the source.
+- Questions, along with the records and document text needed to answer them, are sent to OpenAI. If Langfuse is configured, they are sent there too. Make sure your institution allows that before loading real student data.
+- `/chat` has no rate limiting. Add some before putting it on the public internet.
+- Old `.doc` files aren't supported. Convert them to `.docx`.
 
-```text
-Authorization: Bearer <firebase_id_token>
-```
+## Contributing
 
-This web config is not the service account. The backend still uses the Admin SDK
-credentials from `GOOGLE_APPLICATION_CREDENTIALS`.
+Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) for security problems.
 
-## Import Students To Firestore
+## License
 
-After configuring Firebase credentials:
-
-```bash
-python scripts/import_students_to_firestore.py
-```
-
-This imports `students_data_new.csv` into:
-
-```text
-students/{reg_no}
-```
-
-Faculty records live in `faculty_data.json` (gitignored — not committed, since it
-holds real staff PII). Copy `faculty_data.example.json` to `faculty_data.json` and
-fill in real records, then import with:
-
-```bash
-python scripts/import_faculty_to_firestore.py
-```
-
-This imports the configured faculty profiles into:
-
-```text
-faculty/{faculty_id}
-```
-
-Create real Firebase Auth role mappings with:
-
-```bash
-python scripts/set_user_mapping.py --uid <firebase_uid> --role student --reg-no 21XX1A0501 --email <email> --login-code <student_login_code>
-python scripts/set_user_mapping.py --uid <firebase_uid> --role hod --faculty-id faculty_test_id --email hod.test@example.edu --login-code <faculty_login_code>
-```
-
-Faculty and HOD logins are recognized by `/chat`, but their chat tools are not
-enabled yet.
-
-Default login codes follow this rule:
-
-```text
-FIRST 4 LETTERS OF NAME + BIRTH YEAR
-```
-
-Examples:
-
-```text
-Test Student + 2006 -> TEST2006
-Dr. Jane Faculty + 1980 -> JANE1980
-```
-
-Create test Firebase Auth users and mappings in one step:
-
-```bash
-python scripts/create_auth_user.py --email student.test@example.edu --role student --reg-no 21XX1A0501 --name "Test Student" --birth-year 2006
-python scripts/create_auth_user.py --email hod.test@example.edu --role hod --faculty-id faculty_test_id
-```
-
-Student records do not currently include date of birth, so student users need
-`--birth-year` or `--date-of-birth` unless you pass `--password` manually.
-Faculty and HOD users can infer name and date of birth from `faculty/{faculty_id}`.
-
-Preview generated login codes without creating Firebase Auth users:
-
-```bash
-python scripts/create_auth_user.py --email student.test@example.edu --role student --reg-no 21XX1A0501 --name "Test Student" --birth-year 2006 --dry-run
-python scripts/create_auth_user.py --email hod.test@example.edu --role hod --faculty-id faculty_test_id --dry-run
-```
-
-Before running these commands, enable Firebase Authentication:
-
-```text
-Firebase Console -> Authentication -> Get started -> Sign-in method -> Email/Password -> Enable
-```
-
-You can also try enabling email/password programmatically first:
-
-```bash
-python scripts/enable_firebase_auth.py
-```
-
-If this script reports a billing requirement, use the Firebase Console path above.
-
-Get a Firebase ID token for testing:
-
-```bash
-python scripts/get_id_token.py --email student.test@example.edu --password <student_login_code>
-```
-
-Use that token with:
-
-```text
-Authorization: Bearer <firebase_id_token>
-```
-
-Verify auth/profile wiring with:
-
-```text
-GET /me
-```
-
-Run the full real-student auth smoke test with:
-
-```bash
-python scripts/verify_student_flow.py --email student.test@example.edu --password <student_login_code> --expect-reg-no 21XX1A0501
-```
-
-This checks:
-
-```text
-GET /me
-POST /chat -> Do I have backlogs?
-POST /chat -> What is my CGPA?
-POST /chat -> Am I placement ready?
-```
-
-You can also pass an existing Firebase ID token directly:
-
-```bash
-python scripts/verify_student_flow.py --token <firebase_id_token> --expect-reg-no 21XX1A0501
-```
-
-Run the local failure-contract checks with:
-
-```bash
-python scripts/run_chat_contract_checks.py
-```
-
-Run the local document-flow verification with:
-
-```bash
-python scripts/verify_document_flow.py
-```
-
-This checks:
-
-```text
-POST /upload_pdf -> indexes a sample PDF
-POST /chat -> matching document question returns document_query with sources
-POST /chat -> unrelated document question returns no_document_match
-```
-
-Run the full student MVP bootstrap with one command:
-
-```bash
-python scripts/bootstrap_student_mvp.py
-```
-
-This runs, in order:
-
-```text
-local failure-contract checks
-auth enable attempt
-reference student creation
-backend startup in AUTH_MODE=firebase
-real student verification
-```
-
-## API Contract
-
-Every response must go through `build_response()` and follow this shape:
-
-```json
-{
-  "status": "answered | needs_clarification | error",
-  "intent": "student_data_query | document_query | unclear_query | unknown",
-  "answer": "User-facing answer",
-  "data": {},
-  "tool_used": "get_student_data | retrieve_documents | null",
-  "error": null,
-  "duration_ms": 120
-}
-```
-
-## Security Notes
-
-- Do not commit `.env`.
-- Do not copy the Firebase service-account JSON into this repository.
-- Rotate any OpenAI key that was ever pasted, pushed, or blocked by GitHub push protection.
-- Student data is not stored in Chroma.
-- Structured facts come from Firestore in production.
-- PDF/circular/syllabus answers come from RAG.
-
-## Voice assistant (Amazon Alexa / Echo Show)
-
-The platform also runs as a hands-free voice assistant on Echo Show: free-form questions, role-based answers in ~2 s, and voice updates with spoken confirmation. See **[alexa/README.md](alexa/README.md)** for the architecture, engineering decisions and setup.
+The code is under the [MIT License](LICENSE). The EIT and department names and logos belong to their owners and are not covered by it, so replace them in your own version.

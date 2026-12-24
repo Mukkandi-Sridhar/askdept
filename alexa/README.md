@@ -1,108 +1,83 @@
-# Department Assistant — Alexa Voice Interface
+# Alexa skill
 
-A custom **Amazon Alexa skill** (Echo Show) that turns the Department of CSE (AI & ML), EIT, data platform into a hands-free voice assistant. You ask anything in natural speech. An LLM agent picks the right tools under **role-based access control** and answers in about **2 seconds**. It can also **update records by voice**, with spoken confirmation and an audit trail.
+This lets people talk to the department assistant through an Echo Show (or any Echo, without the screen card). Say "Alexa, open Department Assistant", then ask:
 
-> Say: **"Alexa, open Department Assistant"**, then ask things like *"Who heads the AI & ML department?"*, *"Top 5 students by CGPA?"*, *"Who knows Python?"*, or *"Update Arjun's attendance to 85."*
+- "Who heads the AI and ML department?"
+- "Top five students by CGPA"
+- "Who knows Python?"
+- "Update Arjun's attendance to 85"
 
----
+Most answers take two to five seconds.
 
-## Architecture
+## What happens to a question
+
+1. Alexa turns the speech into text and sends a signed request to `POST /alexa`.
+2. The endpoint checks Amazon's signature, the timestamp and the skill ID. Anything else is rejected.
+3. It rebuilds the full question (see below) and tells Alexa to say "Let me check that."
+4. A document search starts right away, alongside the first model call, to save time.
+5. The same agent used by the web chat picks its tools and writes the answer.
+6. The answer is spoken, and shown as a card if the device has a screen.
+
+The session keeps the last six turns, so "What does he teach?" works after "Who is the HOD?".
+
+## Working around Alexa's limits
+
+**Alexa only accepts phrases you listed in advance.** An `AMAZON.SearchQuery` slot can hold free text, but it needs a fixed word next to it. So there are about 100 intents, one for each way a question might start ("who", "tell me about", "update"). Alexa drops that word, and the endpoint puts it back before asking the agent. `AMAZON.FallbackIntent` catches the rest.
+
+**Alexa hangs up after about eight seconds.** Connections to OpenAI are kept open and the models are loaded at startup. If an answer still isn't ready after 5.5 seconds, the skill asks the user to say "what did you find" and reads it out then.
+
+**Speech recognition gets words wrong.** "CGPA" often arrives as "CD player". The prompt lists the common mistakes, and student names are matched by similarity rather than exact spelling.
+
+**A misheard command could change the wrong record.** The prompt tells the agent to read back the student, field and new value, and to wait for a spoken "yes" before it writes. Every change goes to the audit log.
+
+## Setup
+
+You need the backend working first ([main README](../README.md)), `cloudflared`, and an Amazon developer account.
+
+1. In the [Alexa developer console](https://developer.amazon.com/alexa/console/ask), create a skill with the Custom model and choose to host the backend yourself.
+2. Open the JSON Editor, paste in [interaction_model.json](interaction_model.json), and build the model.
+3. For the Echo Show card, turn on Alexa Presentation Language under Interfaces, then build again.
+4. Copy the skill ID into `.env`:
 
 ```
- User speaks
-     │
-     ▼
- Echo Show (Alexa)  ──►  Alexa cloud (speech-to-text + intent model)
-                               │  HTTPS POST (signed request)
-                               ▼
-                 Cloudflare tunnel  ──►  FastAPI  POST /alexa
-                                              │
-                         1. verify Alexa signature, timestamp and skill ID
-                         2. rebuild the full spoken question (carrier intents)
-                         3. progressive response ("one moment…")
-                         4. prefetch department documents in parallel
-                                              │
-                                              ▼
-                      LLM agent (OpenAI GPT-4.1-mini, tool calling)
-                                              │  MCP tools, filtered by role
-             ┌──────────────┬────────────────┼──────────────┬──────────────┐
-             ▼              ▼                ▼              ▼              ▼
-      Student records   Department docs   Resume search   Record updates   Audit log
-         (Neo4j)        (RAG · ChromaDB)                  (confirm first)
-                                              │
-                                              ▼
-              Spoken answer (SSML) + visual card on the Echo Show (APL)
-              Every request traced in Langfuse
+ALEXA_SKILL_ID=amzn1.ask.skill.xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 ```
 
----
+5. Start the backend and a public tunnel (macOS):
 
-## Key engineering decisions
-
-| Challenge | Solution |
-|---|---|
-| **Alexa only understands predefined phrases.** We wanted users to ask *anything*. | A **carrier-intent interaction model**: about 100 intents, one per leading word or phrase ("who", "what's", "tell me about", "update"…), each with an `AMAZON.SearchQuery` slot. Alexa strips the carrier word, so the endpoint glues it back and the LLM receives the question verbatim. `AMAZON.FallbackIntent` catches the rest. |
-| **No scripted replies.** | Every answer, including the greeting, help and goodbye, is generated by the LLM, grounded in department data. The only fixed lines are "still working" and an error message. |
-| **Alexa's 8-second response limit.** | Progressive responses, parallel document prefetch, keep-alive HTTP clients, model and reranker warm-up, and a keep-warm loop. If an answer takes longer than 5.5 s, the skill hands off politely ("say *what did you find*") and delivers the stored answer on the next turn. |
-| **Data privacy.** | Role-based access control enforced server-side through the MCP tool layer. The voice session runs as a configured faculty identity; students can only ever see their own record. |
-| **Changing data by voice safely.** | Write tools are used only on an explicit request. The agent looks up the student, **reads the change back** with full name and register number, and acts only after a spoken **"yes"**. Every change goes to an audit log. |
-| **Indian accents and mishearings.** | Prompt-level mapping of common mishearings ("CD player", "CGP" → CGPA, "back packs" → backlogs, spoken numbers → digits). Fuzzy name matching (difflib, including fused 2- and 3-word names) resolves student names. |
-| **Follow-up questions.** | Per-session conversation memory (last 6 turns), so "Who is the HOD?" followed by "What are his achievements?" works. |
-| **Security.** | Every request's Alexa signature and certificate chain is verified (`ask-sdk-webservice-support`), the request timestamp is checked, and the skill ID must match. |
-| **Echo Show screen.** | APL visual card showing the question and a clean answer. Markdown and tables are converted for speech. |
-| **Observability.** | Per-request log line (intent, question, answer, timings) and a full Langfuse trace of every tool call. |
-
----
-
-## Files
-
-| File | Purpose |
-|---|---|
-| [`backend/api/alexa.py`](../backend/api/alexa.py) | The `/alexa` endpoint: verification, intent dispatch, session memory, progressive response, timeout hand-off, SSML and APL response building. |
-| [`backend/api/alexa_model.py`](../backend/api/alexa_model.py) | Single source of truth for the interaction model (carrier intents) and the question-rebuilding logic. |
-| [`alexa/interaction_model.json`](interaction_model.json) | Generated model pasted into the Alexa Developer Console (JSON Editor). |
-| [`backend/llm/brain.py`](../backend/llm/brain.py) | LLM agent loop and voice-specific rules (persona, grounding, mishearing map, confirmation flow). |
-| [`backend/mcp/server.py`](../backend/mcp/server.py) | MCP tool server with role-based permissions (student profile, search, documents, resumes, updates, audit log). |
-| [`backend/database/neo4j_client.py`](../backend/database/neo4j_client.py) | Student data access with fuzzy, speech-tolerant name matching. |
-| [`scripts/alexa_smoke_test.py`](../scripts/alexa_smoke_test.py) | Simulated Echo Show conversation for testing the voice flow end to end from the terminal. |
-| [`start_expo.sh`](../start_expo.sh) | One-command demo mode: pre-flight checks, backend, public HTTPS tunnel, keep-awake, prints the endpoint URL. |
-
----
-
-## How to run it
-
-1. **Configure** `.env` (see [`.env.example`](../.env.example)):
-   ```
-   OPENAI_API_KEY=...
-   NEO4J_URI=bolt://127.0.0.1:7687
-   ALEXA_SKILL_ID=amzn1.ask.skill.xxxxxxxx-...
-   ALEXA_FACULTY_ID=alexa_demo_faculty
-   ALEXA_ANSWER_WAIT_SECONDS=5.5
-   ```
-2. **Create the skill** in the [Alexa Developer Console](https://developer.amazon.com/alexa/console/ask): choose a Custom skill, open the JSON Editor, and paste `alexa/interaction_model.json`. Enable the **Alexa Presentation Language** interface for the Echo Show screen, then build the model.
-3. **Start demo mode** (needs Neo4j running and `cloudflared` installed):
-   ```bash
-   ./start_expo.sh
-   ```
-   It prints a public URL such as `https://<random>.trycloudflare.com/alexa`.
-4. **Set the endpoint** in the console under Build → Endpoint → HTTPS. Paste the URL, choose the certificate option *"sub-domain of a domain that has a wildcard certificate"*, and save.
-5. Say **"Alexa, open Department Assistant."**
-
-To test the whole voice flow without an Echo or a tunnel (same handler as `/alexa`, minus Amazon's signature check; the default run never changes data):
 ```bash
-.venv/bin/python scripts/alexa_smoke_test.py
-.venv/bin/python scripts/alexa_smoke_test.py "who knows python" "top 3 students by CGPA"
+./start_expo.sh
 ```
 
-To regenerate the interaction model after editing carriers:
+6. The script prints an address ending in `/alexa`. In the console, go to Build, then Endpoint, choose HTTPS and paste it in. For the certificate, pick "My development endpoint is a sub-domain of a domain that has a wildcard certificate from a certificate authority".
+
+The address changes every time the script starts, so step 6 has to be repeated. For anything permanent, host the backend on a fixed HTTPS address.
+
+The skill answers with faculty access, and it can't tell who is speaking. Don't leave the device unattended with real data behind it.
+
+## Testing without an Echo
+
+```bash
+python scripts/alexa_smoke_test.py
+python scripts/alexa_smoke_test.py "who knows python" "top 3 students by CGPA"
+```
+
+This goes through the same code as a real request, apart from the signature check, and prints the time each answer took. The default questions never change data.
+
+## Changing the phrases
+
+Edit [backend/api/alexa_model.py](../backend/api/alexa_model.py), regenerate the model, and paste it into the console again:
+
 ```bash
 python -m backend.api.alexa_model > alexa/interaction_model.json
 ```
 
----
+## Settings
 
-## Tech stack
-
-**Voice:** Alexa Skills Kit (custom skill, interaction model, APL, Progressive Response API) · **Backend:** Python, FastAPI, asyncio · **AI:** OpenAI GPT-4.1-mini (tool calling), Model Context Protocol (MCP), RAG on ChromaDB with OpenAI embeddings and a reranker · **Data:** Neo4j · **Ops:** Langfuse tracing, Cloudflare Tunnel
-
-*Student names used in examples are fictional.*
+| Variable | Default | Purpose |
+|---|---|---|
+| `ALEXA_SKILL_ID` | none | Requests from any other skill are rejected |
+| `ALEXA_FACULTY_ID` | `alexa_demo_faculty` | Identity recorded for voice sessions |
+| `ALEXA_FACULTY_NAME` | `Faculty` | Name the assistant uses for the speaker |
+| `ALEXA_ANSWER_WAIT_SECONDS` | `5.5` | How long to wait before offering the answer on the next turn |
+| `ALEXA_VOICE` | Alexa's own | An Amazon Polly voice, such as `Aditi` or `Raveena` |

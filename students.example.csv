@@ -1,0 +1,6 @@
+reg_no,name,email,program,gender,category,cgpa,backlogs
+21XX1A0501,Arjun Rao,21xx1a0501@example.edu,CSE (AI & ML),Male,A,7.83,0
+21XX1A0502,Meghana Das,21xx1a0502@example.edu,CSE (AI & ML),Female,A,9.12,0
+21XX1A0503,Kiran Nair,21xx1a0503@example.edu,CSE (AI & ML),Male,B,6.45,2
+21XX1A0504,Asha Menon,21xx1a0504@example.edu,CSE (AI & ML),Female,A,8.27,0
+21XX1A0505,Rahul Sen,21xx1a0505@example.edu,CSE (AI & ML),Male,B,5.90,4
