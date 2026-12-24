@@ -1,8 +1,15 @@
 # AskDept
 
-A question-answering assistant for a college department. Students ask about their own marks, backlogs and college rules. Faculty ask about the whole class, search resumes and update records. It works in the browser and on an Amazon Echo Show.
+[![tests](https://github.com/Mukkandi-Sridhar/askdept/actions/workflows/tests.yml/badge.svg)](https://github.com/Mukkandi-Sridhar/askdept/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-![Login page](docs/login.png)
+AskDept is an open-source AI chatbot for college departments. Students ask about their own marks, backlogs and college rules. Faculty ask about the whole class, search resumes and update records by typing or talking. It runs in the browser and on Amazon Alexa.
+
+It is built with Python and FastAPI. Student records live in Neo4j, documents are searched with RAG (retrieval-augmented generation) on ChromaDB, and the same tools are available to other AI apps over the Model Context Protocol (MCP).
+
+[Setup](#setup) · [Configuration](docs/configuration.md) · [Tools and API](docs/reference.md) · [Alexa](alexa/README.md) · [Troubleshooting](docs/troubleshooting.md) · [Contributing](CONTRIBUTING.md)
+
+![AskDept login page, showing a made-up college](docs/login.png)
 
 ## What you can ask
 
@@ -39,8 +46,8 @@ You need Python 3.10 or newer, Neo4j 5, an OpenAI API key, and a Firebase projec
 **1. Install**
 
 ```bash
-git clone https://github.com/Mukkandi-Sridhar/Department_Rag-Mcp.git
-cd Department_Rag-Mcp
+git clone https://github.com/Mukkandi-Sridhar/askdept.git
+cd askdept
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
@@ -107,7 +114,7 @@ See [alexa/README.md](alexa/README.md).
 
 The college in this repository, its people and its students are made up. To set up your own:
 
-1. Set the college name, department, email domain and logo at the top of `.env`. The pages, the prompt and the login shortcut all read them from there. Local logos can go in `frontend/assets/local/`, which git ignores.
+1. Set the college name, department, email domain and logo at the top of `.env`. The pages, the prompt and the login shortcut all read them from there; [Configuration](docs/configuration.md) lists every one. Local logos can go in `frontend/assets/local/`, which git ignores.
 2. Copy `knowledge/example_college_profile.txt`, fill in your own facts and point `KNOWLEDGE_FILE` at the copy. Git ignores everything else in that folder.
 3. Import your students and faculty as described in step 3 above.
 
@@ -134,12 +141,13 @@ backend/
   rag/            document parsing, indexing and search
 frontend/         plain HTML, CSS and JavaScript, served by the backend
 alexa/            Alexa interaction model and guide
+docs/             configuration, reference, troubleshooting
 scripts/          data import, account setup, Alexa smoke test
 knowledge/        facts about the college, indexed for search
 tests/
 ```
 
-Interactive API docs are at `/docs` while the server is running.
+See [Tools and API](docs/reference.md) for the full list. Interactive API docs are at `/docs` while the server is running.
 
 ## Tests
 

@@ -215,3 +215,21 @@ def test_browser_config_has_no_secrets(client, monkeypatch):
     body = client.get("/config.js")
     assert body.headers["content-type"].startswith("text/javascript")
     assert "firebaseConfig" in body.text and "sk-do-not-leak" not in body.text
+
+
+def test_embeddings_are_batched_in_order(monkeypatch):
+    from types import SimpleNamespace
+
+    from backend.rag import embeddings
+
+    sizes = []
+
+    def create(model, input):
+        sizes.append(len(input))
+        return SimpleNamespace(data=[SimpleNamespace(embedding=[float(text)]) for text in input])
+
+    monkeypatch.setattr(embeddings.settings, "openai_api_key", "test")
+    client = embeddings.Embeddings()
+    client._client = SimpleNamespace(embeddings=SimpleNamespace(create=create))
+    assert client.embed_documents([str(i) for i in range(300)]) == [[float(i)] for i in range(300)]
+    assert sizes == [256, 44]
