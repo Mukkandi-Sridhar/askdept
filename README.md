@@ -1,8 +1,6 @@
-# Department AI
+# AskDept
 
 A question-answering assistant for a college department. Students ask about their own marks, backlogs and college rules. Faculty ask about the whole class, search resumes and update records. It works in the browser and on an Amazon Echo Show.
-
-It was built for the Department of CSE (AI & ML) at EIT, Sampletown. The student and faculty records it uses there are not in this repository.
 
 ![Login page](docs/login.png)
 
@@ -14,7 +12,7 @@ It was built for the Department of CSE (AI & ML) at EIT, Sampletown. The student
 | "Top 5 students by CGPA" | a read-only Cypher query, faculty only |
 | "What is the attendance rule?" | department documents, with file and page |
 | "Who knows Python?" | uploaded resumes |
-| "Update Arjun's attendance to 85" | a write to Neo4j, faculty only, recorded in the audit log |
+| "Update Arjun's attendance to 85" | a write to Neo4j, faculty only, after a "yes" |
 
 Students can only see their own record. In resume search they see classmates' names, register numbers and short snippets, with emails and phone numbers removed.
 
@@ -90,7 +88,7 @@ Use `dev:21XX1A0501` to ask as that student. In dev mode anyone who can reach th
 
 1. Create a Firebase project. Turn on Email/Password sign-in and Firestore.
 2. Download a service account key, keep it outside the repository, and set its path in `.env` along with the project ID.
-3. Replace the config in [frontend/js/firebase_app.js](frontend/js/firebase_app.js) with your own web app's config. The one there belongs to the original project.
+3. Add a web app in the Firebase console and copy its API key and app ID into `.env`.
 4. Publish [firestore.rules](firestore.rules) to your project. This matters: the backend reads each user's role from Firestore, and these rules stop users from changing it.
 5. Set `AUTH_MODE=firebase` and create accounts:
 
@@ -105,16 +103,24 @@ Each command prints a random password unless you pass `--password`. Restart the 
 
 See [alexa/README.md](alexa/README.md).
 
-## Using it for another college
+## Use it for your college
 
-EIT is still written into a few places:
+The college in this repository, its people and its students are made up. To set up your own:
 
-- the system prompt in `backend/llm/brain.py`
-- `knowledge/eit_college_profile.txt`, and the wording in `scripts/index_knowledge.py`
-- the `@example.edu` login shortcut in `frontend/js/login.js`
-- page titles and logos in `frontend/`
+1. Set the college name, department, email domain and logo at the top of `.env`. The pages, the prompt and the login shortcut all read them from there. Local logos can go in `frontend/assets/local/`, which git ignores.
+2. Copy `knowledge/example_college_profile.txt`, fill in your own facts and point `KNOWLEDGE_FILE` at the copy. Git ignores everything else in that folder.
+3. Import your students and faculty as described in step 3 above.
 
-Moving these into configuration would make a good first contribution.
+## Guardrails
+
+- **Roles.** Every tool checks the caller's role. Students get their own record and nobody else's.
+- **Changes need a yes.** When the assistant wants to add, edit or delete something, the server holds the change and has the assistant read it back. It runs only if the user's next message is a plain "yes", and only with the values that were held ([backend/orchestration/confirm.py](backend/orchestration/confirm.py)). So a line hidden in a resume can't edit a record by itself.
+- **Read-only search.** Queries written by the model can only read. They stop after 5 seconds or 200 rows.
+- **Uploads.** Documents are limited to 25 MB and resumes to 5 MB. Files that appear to contain a password or key are refused.
+- **Limits.** Each user can send 20 chat messages a minute.
+- **Audit log.** Student record changes and document deletions are recorded in Firestore.
+
+MCP clients call the tools directly, so the role checks and audit log apply but the "yes" step doesn't. Use a client that asks before running a tool.
 
 ## Project layout
 
@@ -129,8 +135,7 @@ backend/
 frontend/         plain HTML, CSS and JavaScript, served by the backend
 alexa/            Alexa interaction model and guide
 scripts/          data import, account setup, Alexa smoke test
-knowledge/        public facts about the college
-promo/            source of the department expo film
+knowledge/        facts about the college, indexed for search
 tests/
 ```
 
@@ -149,7 +154,7 @@ The tests run offline and need no API keys. To try the voice flow against your r
 
 - Answers come from a language model and can be wrong. Check anything important against the source.
 - Questions, along with the records and document text needed to answer them, are sent to OpenAI. If Langfuse is configured, they are sent there too. Make sure your institution allows that before loading real student data.
-- `/chat` has no rate limiting. Add some before putting it on the public internet.
+- Rate limits and pending confirmations are kept in memory, so run a single server process.
 - Old `.doc` files aren't supported. Convert them to `.docx`.
 
 ## Contributing
@@ -158,4 +163,4 @@ Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md
 
 ## License
 
-The code is under the [MIT License](LICENSE). The EIT and department names and logos belong to their owners and are not covered by it, so replace them in your own version.
+The code is under the [MIT License](LICENSE).

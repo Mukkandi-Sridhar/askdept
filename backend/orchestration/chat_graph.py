@@ -5,6 +5,7 @@ import logging
 from typing import Any
 
 from backend.llm.brain import run_agent
+from backend.orchestration.confirm import WRITE_TOOLS, WriteGuard
 
 logger = logging.getLogger(__name__)
 
@@ -97,9 +98,15 @@ async def run_chat_graph(
 
     try:
         prefetch_unused = document_prefetch is not None
+        guard = WriteGuard(uid, session_id, original_message)
 
         async def execute(tool_name: str, args: dict[str, Any]) -> str:
             nonlocal prefetch_unused
+            if tool_name in WRITE_TOOLS:
+                confirmed_args, reply = await guard.check(tool_name, args, actor_role)
+                if confirmed_args is None:
+                    return reply
+                args = confirmed_args
             prefetched = None
             if tool_name == "search_department_documents" and prefetch_unused:
                 prefetch_unused = False  # only the first search reuses it; later searches run fresh
@@ -147,10 +154,10 @@ async def run_chat_graph(
         return {
             "status": "error",
             "intent": "error",
-            "answer": f"I encountered an error: {exc}",
+            "answer": "Sorry, something went wrong while answering that. Please try again.",
             "tool_used": None,
             "data": {},
             "answer_prompt": None,
-            "error": str(exc),
+            "error": "agent_error",
             "trace_id": getattr(trace, "id", "") or "",
         }

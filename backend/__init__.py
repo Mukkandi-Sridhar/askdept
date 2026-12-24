@@ -1,1 +1,1 @@
-"""Phase 1 department AI backend."""
+"""AskDept backend."""

@@ -1,4 +1,5 @@
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,14 @@ LEGACY_DOC_ERROR_MESSAGE = "Legacy .doc format not supported. Please convert to 
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 _INDEX_COLLECTION: Any | None = None
+
+
+_SECRET = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY"
+    r"|\bsk-[A-Za-z0-9_-]{20,}"
+    r"|\bAIza[A-Za-z0-9_-]{30,}"
+    r"|(?i:password|passwd|secret|api[_-]?key|token)\w*\s*[=:]\s*(?=\S*\d)(?=\S*[A-Za-z])\S{12,}"
+)
 
 
 def _normalize_text(text: str) -> str:
@@ -62,7 +71,7 @@ def _chunk_text(text: str) -> list[str]:
 def _normalize_visibility(visibility: str) -> str:
     normalized_visibility = str(visibility or "student").strip().lower()
     if normalized_visibility not in {"student", "faculty"}:
-        return "student"
+        return "faculty"
     return normalized_visibility
 
 
@@ -240,7 +249,6 @@ def _index_sections(
     global _INDEX_COLLECTION
     settings.chroma_dir.mkdir(parents=True, exist_ok=True)
     normalized_visibility = _normalize_visibility(visibility)
-    embeddings = get_embeddings()
 
     ids: list[str] = []
     documents: list[str] = []
@@ -248,6 +256,9 @@ def _index_sections(
 
     if not sections:
         sections = _fallback_sections(path)
+
+    if any(_SECRET.search(str(section.get("text") or "")) for section in sections):
+        raise ValueError("This file looks like it contains a password or key, so it was not indexed.")
 
     for section_index, section in enumerate(sections):
         section_text = str(section.get("text") or path.name)
@@ -266,7 +277,7 @@ def _index_sections(
                 }
             )
 
-    vectors = embeddings.embed_documents(documents)
+    vectors = get_embeddings().embed_documents(documents)
     if _INDEX_COLLECTION is None:
         client = get_chroma_client(required=True)
         _INDEX_COLLECTION = client.get_or_create_collection(name=COLLECTION_NAME)
@@ -316,17 +327,7 @@ def ingest_document(file_path: str | Path, visibility: str = "student") -> dict[
     if ext in {".txt", ".csv"}:
         return ingest_text(path, visibility=visibility)
     if ext in {".doc", ".docx"}:
-        try:
-            sections, pages = _extract_word(path)
-        except ValueError as exc:
-            if ext == ".doc" and str(exc) == LEGACY_DOC_ERROR_MESSAGE:
-                return {
-                    "status": "error",
-                    "file": path.name,
-                    "error": "legacy_doc_not_supported",
-                    "message": str(exc),
-                }
-            raise
+        sections, pages = _extract_word(path)
         return _index_sections(path, sections, visibility, pages)
     if ext in {".ppt", ".pptx"}:
         sections, pages = _extract_powerpoint(path)

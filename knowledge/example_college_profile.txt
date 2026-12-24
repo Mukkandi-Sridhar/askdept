@@ -1,0 +1,27 @@
+EXAMPLE INSTITUTE OF TECHNOLOGY (EIT) - COLLEGE PROFILE
+
+This college and everyone named here are made up. Replace this file with facts about your own college. Each block separated by a blank line is indexed on its own, so keep one topic per block and name the college in it.
+
+ABOUT EIT
+Question: What is EIT? Where is the college?
+EIT stands for Example Institute of Technology. It is an engineering college in Sampletown, founded in 1998. It offers four-year undergraduate programmes.
+
+EIT PRINCIPAL
+Question: Who is the principal of EIT?
+The Principal of EIT is Dr. Leela Fernandes.
+
+EIT DEPARTMENTS
+Question: What departments are there in EIT?
+EIT has four departments: Computer Science and Engineering (CSE), Electronics, Mechanical Engineering and Civil Engineering.
+
+EIT CSE HEAD OF THE DEPARTMENT
+Question: Who is the HOD of CSE? Who heads the department?
+The Head of the Department (HOD) of CSE at EIT is Dr. Jane Faculty, Professor.
+
+EIT ATTENDANCE RULE
+Question: What is the minimum attendance?
+Students at EIT need at least 75 percent attendance in each subject to sit the semester exam. Students between 65 and 75 percent can apply to the HOD with a medical certificate.
+
+EIT PLACEMENTS
+Question: How many students got placed at EIT?
+212 EIT students were placed in the 2025-26 academic year. The placement office is in Block B, Room 104.

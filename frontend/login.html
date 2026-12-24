@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Sign In | Department AI&ML</title>
+  <title>Sign In | {{APP_NAME}}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -679,24 +679,24 @@
 
   <header class="brand-bar">
     <div class="brand-name">
-      <img src="/frontend/assets/college_logo1.png" alt="EIT" />
-      Department AI&ML
+      <img src="{{LOGO_URL}}" alt="" />
+      {{APP_NAME}}
       <div class="brand-dot"></div>
     </div>
-    <span class="brand-dept">CSE AI & ML · EIT</span>
+    <span class="brand-dept">{{DEPARTMENT}} · {{COLLEGE}}</span>
   </header>
 
   <main class="page">
     <div class="login-card" id="login-card">
       <div class="card-eyebrow">
-        <img class="eyebrow-logo" src="/frontend/assets/department_logo_cutout.png" alt="Department logo" />
+        <img class="eyebrow-logo" src="{{LOGO_URL}}" alt="Department logo" />
         <span class="eyebrow-text">Academic Workspace</span>
         <span class="eyebrow-divider"></span>
-        <span class="eyebrow-badge">EIT</span>
+        <span class="eyebrow-badge">{{COLLEGE}}</span>
       </div>
 
       <h1 class="card-heading">Welcome <em>back</em></h1>
-      <p class="card-sub">Sign in to your EIT account to continue</p>
+      <p class="card-sub">Sign in to your {{COLLEGE}} account to continue</p>
 
       <div class="query-strip">
         <span class="qs-tag">ASK AI</span>
@@ -710,7 +710,7 @@
             id="email"
             class="field-input"
             type="email"
-            placeholder="you@example.edu"
+            placeholder="you@{{EMAIL_DOMAIN}}"
             required
             autocomplete="email"
           />

@@ -18,7 +18,7 @@ from backend.core.config import settings
 
 
 CSV_PATH = os.getenv("CSV_PATH", "students_data_new.csv")
-EMAIL_DOMAIN = os.getenv("STUDENT_EMAIL_DOMAIN", "example.edu")
+EMAIL_DOMAIN = settings.email_domain
 LOGINS_PATH = "student_logins.csv"
 STUDENT_FIELDS = [
     "reg_no",

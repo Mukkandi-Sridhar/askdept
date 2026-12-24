@@ -1,4 +1,4 @@
-"""backend/api/chat.py - Chat endpoint for Department AI.
+"""Chat endpoint.
 
 Roles:
     student - view own academic data and department documents.
@@ -33,7 +33,19 @@ from backend.core.policy import is_supported_role, normalize_role
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-_AUTH_CONTEXT_CACHE: TTLCache = TTLCache(maxsize=1024, ttl=1800)
+# Short enough that a role change or an expired token takes effect within a few minutes.
+_AUTH_CONTEXT_CACHE: TTLCache = TTLCache(maxsize=1024, ttl=300)
+_RECENT_REQUESTS: TTLCache = TTLCache(maxsize=10_000, ttl=60)
+MAX_MESSAGE_CHARS = 4000
+
+
+def _over_rate_limit(uid: str) -> bool:
+    now = time.monotonic()
+    recent = [t for t in _RECENT_REQUESTS.get(uid, []) if now - t < 60]
+    if len(recent) >= settings.chat_requests_per_minute:
+        return True
+    _RECENT_REQUESTS[uid] = [*recent, now]
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -280,7 +292,7 @@ async def chat(
         original_message = request.message or ""
         query = normalize_query(original_message)
         client_history = [
-            {"role": item.role.strip().lower(), "content": item.content.strip()}
+            {"role": item.role.strip().lower(), "content": item.content.strip()[:MAX_MESSAGE_CHARS]}
             for item in request.history if item.content.strip()
         ]
 
@@ -321,6 +333,14 @@ async def chat(
         if not query:
             intent = "unclear_query"
             yield _sse(await emit_answer(text="Please enter a valid question.", status="needs_clarification"))
+            yield _sse({"type": "done"})
+            return
+
+        if len(original_message) > MAX_MESSAGE_CHARS:
+            yield _sse(await emit_answer(
+                text=f"That message is too long. Please keep it under {MAX_MESSAGE_CHARS} characters.",
+                status="needs_clarification", error="message_too_long",
+            ))
             yield _sse({"type": "done"})
             return
 
@@ -416,6 +436,14 @@ async def chat(
                     identity_detail = f"student {reg_no}" if role == "student" else f"{role} session ready"
                     yield _sse({"type": "step", "status": "done", "label": "Checking your session", "detail": identity_detail})
 
+            if _over_rate_limit(uid):
+                yield _sse(await emit_answer(
+                    text="You're sending messages too quickly. Please wait a minute and try again.",
+                    status="error", error="rate_limited",
+                ))
+                yield _sse({"type": "done"})
+                return
+
             merged_history = await _load_history(uid, session_id, client_history)
 
             # Fire student self-alerts in the background so first-answer latency is not tied to alert generation.
@@ -468,7 +496,8 @@ async def chat(
                         trace_id=graph_result.get("trace_id", ""),
                     ))
                 except Exception as exc:
-                    await queue.put({"type": "error", "text": f"Orchestration failed: {exc}"})
+                    logger.error("Chat answer failed: %s", exc, exc_info=True)
+                    await queue.put({"type": "error", "text": "Sorry, something went wrong. Please try again."})
                 finally:
                     await queue.put(None)
 

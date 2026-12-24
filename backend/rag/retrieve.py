@@ -102,6 +102,20 @@ def _similarity_from_distance(distance: float | None) -> float | None:
     return round(math.exp(-float(distance)), 4)
 
 
+def student_visible_sources() -> set[str]:
+    """Names of the indexed documents that students may see."""
+    client = get_chroma_client()
+    if client is None:
+        return set()
+    try:
+        rows = client.get_collection(name=COLLECTION_NAME).get(
+            where={"visibility": "student"}, include=["metadatas"]
+        )
+    except Exception:
+        return set()
+    return {str(metadata.get("source")) for metadata in rows.get("metadatas") or []}
+
+
 async def retrieve_documents(query: str, k: int = 3, role: str = "student", trace=None) -> list[dict[str, Any]]:
     trace = trace if trace is not None else get_current_trace()
     logger.debug("RAG retrieve trace: %s", type(trace).__name__ if trace is not None else "None")
@@ -174,11 +188,14 @@ async def retrieve_documents(query: str, k: int = 3, role: str = "student", trac
         if collection.count() == 0:
             return [], 0
 
+        normalized_role = str(role or "student").strip().lower()
         embeddings = get_embeddings()
         query_embedding = embeddings.embed_query(query)
         result = collection.query(
             query_embeddings=[query_embedding],
             n_results=k,
+            # Filter in the query, so staff-only chunks don't use up a student's k results.
+            where={"visibility": "student"} if normalized_role == "student" else None,
             include=["documents", "metadatas", "distances"],
         )
 
@@ -189,15 +206,14 @@ async def retrieve_documents(query: str, k: int = 3, role: str = "student", trac
         query_terms = _query_terms(query)
         candidate_docs: list[dict[str, Any]] = []
 
-        normalized_role = str(role or "student").strip().lower()
         for text, metadata, distance in zip(documents, metadatas, distances):
             text = str(text or "").strip()
             if not text:
                 continue
 
             metadata = metadata or {}
-            visibility = str(metadata.get("visibility", "student")).strip().lower()
-            if normalized_role == "student" and visibility == "faculty":
+            visibility = str(metadata.get("visibility", "faculty")).strip().lower()
+            if normalized_role == "student" and visibility != "student":
                 continue
 
             similarity = _similarity_from_distance(distance)

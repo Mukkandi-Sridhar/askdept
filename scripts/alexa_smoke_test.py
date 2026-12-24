@@ -27,8 +27,8 @@ SESSION_ID = "amzn1.echo-api.session.SMOKETEST"
 CARRIER_WORDS = sorted((carrier for carrier, _ in CARRIERS), key=len, reverse=True)
 
 DEFAULT_QUESTIONS = [
-    "who heads the AI and ML department",
-    "what are his achievements",
+    "who heads the department",
+    "what are their achievements",
     "top 5 students by CGPA",
     "who knows python",
     "how many students have backlogs",

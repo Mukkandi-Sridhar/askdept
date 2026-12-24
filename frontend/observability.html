@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Observability | Department AI</title>
+  <title>Observability | {{APP_NAME}}</title>
   <link rel="stylesheet" href="/frontend/css/styles.css" />
   <style>
     :root {
@@ -837,10 +837,10 @@
     <!-- Sidebar -->
     <aside class="sidebar" id="app-sidebar">
       <div class="sidebar-brand-section">
-        <img class="sidebar-logo official-sidebar-logo" src="/frontend/assets/department_logo_cutout.png" alt="EIT CSE AI & ML logo" />
+        <img class="sidebar-logo official-sidebar-logo" src="{{LOGO_URL}}" alt="{{APP_NAME}} logo" />
         <div class="brand-text-stack">
-          <span class="brand-main">Department AI</span>
-          <span class="brand-sub">CSE AI & ML EIT</span>
+          <span class="brand-main">{{APP_NAME}}</span>
+          <span class="brand-sub">{{DEPARTMENT}} · {{COLLEGE}}</span>
         </div>
         <button class="sidebar-collapse-btn" id="sidebar-collapse-btn" type="button" aria-label="Collapse sidebar">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -900,7 +900,7 @@
             <path d="M4 17h16"></path>
           </svg>
         </button>
-        <div class="header-center-identity">EIT DEPARTMENT AI</div>
+        <div class="header-center-identity">{{APP_NAME}}</div>
         <div class="header-actions" aria-label="Header actions">
           <button class="header-icon-btn" id="settings-button" type="button" aria-label="Settings">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

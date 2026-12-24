@@ -917,7 +917,7 @@ body {
 
 
 
-/* --- Department AI EIT UI Spec Refinement --- */
+/* --- Workspace refinements --- */
 :root {
   --bg-main: #1a1a1a;
   --bg-sidebar: #1e1e1e;
@@ -1714,7 +1714,7 @@ body {
 }
 
 /* ==========================================================
-   Conversation-first Department AI redesign
+   Conversation layout
    ========================================================== */
 
 :root {

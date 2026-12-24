@@ -28,6 +28,7 @@ echo "Pre-flight checks..."
 [ -f .env ] || fail ".env is missing."
 [ -x .venv/bin/uvicorn ] || fail "Virtualenv not set up. Run ./start.sh once first."
 command -v cloudflared >/dev/null || fail "cloudflared is not installed. Run: brew install cloudflared"
+grep -q '^AUTH_MODE=dev' .env && fail "AUTH_MODE=dev accepts fake logins. Set AUTH_MODE=firebase before opening a public tunnel."
 grep -q '^ALEXA_SKILL_ID=amzn1\.ask\.skill\.' .env || fail "ALEXA_SKILL_ID is not set in .env."
 if lsof -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   fail "Port $PORT is already in use. Stop the other server (Ctrl+C in its terminal) and rerun."

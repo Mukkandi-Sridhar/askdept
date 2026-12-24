@@ -14,6 +14,7 @@ class AuthUser:
     reg_no_hint: str | None = None
     role_hint: str | None = None
     faculty_id_hint: str | None = None
+    email_verified: bool = False
 
 
 def dev_profile_from_auth_user(auth_user: AuthUser) -> dict[str, str | None] | None:
@@ -59,8 +60,8 @@ def verify_firebase_token(authorization: str | None) -> AuthUser:
     if settings.auth_mode == "dev" and token.startswith("dev:"):
         val = token.split(":", 1)[1].upper()
         if val == "FACULTY":
-            return AuthUser(uid="dev_faculty", email="faculty@example.edu", role_hint="faculty", faculty_id_hint="F001", display_name="Dev Faculty")
-        return AuthUser(uid=f"dev_{val}", email=f"{val}@example.edu", role_hint="student", reg_no_hint=val, display_name=f"Dev Student {val}")
+            return AuthUser(uid="dev_faculty", email=f"faculty@{settings.email_domain}", role_hint="faculty", faculty_id_hint="F001", display_name="Dev Faculty")
+        return AuthUser(uid=f"dev_{val}", email=f"{val}@{settings.email_domain}", role_hint="student", reg_no_hint=val, display_name=f"Dev Student {val}")
 
     initialize_firebase_app()
 
@@ -71,7 +72,7 @@ def verify_firebase_token(authorization: str | None) -> AuthUser:
         email = decoded_token.get("email")
         
         # Extract role/reg_no from custom claims if present
-        role_hint = decoded_token.get("role", "student")
+        role_hint = decoded_token.get("role")
         reg_no_hint = decoded_token.get("reg_no")
         faculty_id_hint = decoded_token.get("faculty_id")
 
@@ -81,6 +82,7 @@ def verify_firebase_token(authorization: str | None) -> AuthUser:
             role_hint=role_hint,
             reg_no_hint=reg_no_hint,
             faculty_id_hint=faculty_id_hint,
+            email_verified=bool(decoded_token.get("email_verified")),
             display_name=decoded_token.get("name", email)
         )
     except Exception as exc:

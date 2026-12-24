@@ -101,6 +101,8 @@ def _validate_resume_file(file: UploadFile, content: bytes) -> None:
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail="Resume must be 5MB or smaller.",
         )
+    if not content.startswith(b"%PDF-"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This file is not a valid PDF.")
 
 
 def _ingest_resume_to_collection(
@@ -274,7 +276,7 @@ async def upload_resume(
             detail=f"Student {target_reg_no} was not found.",
         )
 
-    content = await file.read()
+    content = await file.read(MAX_RESUME_BYTES + 1)
     _validate_resume_file(file, content)
 
     student_name = _student_name_from_record(student, profile.get("name") or auth_user.display_name)

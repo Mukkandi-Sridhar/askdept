@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile, status
 
 from backend.auth.firebase_auth import dev_profile_from_auth_user, verify_firebase_token
+from backend.core.audit import log_action
 from backend.core.config import settings
 from backend.llm.responses import build_response
 from backend.core.policy import can_manage_documents, normalize_role
@@ -55,16 +56,6 @@ SUPPORTED_DOCUMENT_MESSAGE = "Supported: PDF, Word, PPT, Excel, TXT, CSV, Images
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _verify_token_only(authorization: str | None) -> "AuthUser":
-    """Verify Firebase token only. Role check happens in each endpoint."""
-    return verify_firebase_token(authorization)
-
-
-def _faculty_only(authorization: str | None) -> "AuthUser":
-    """Backward-compatible verifier for the legacy /upload_pdf route."""
-    return _verify_token_only(authorization)
-
-
 def _resolve_upload_dir() -> Path:
     """Return the upload directory, creating it if necessary."""
     d = settings.upload_dir
@@ -91,6 +82,16 @@ def _validate_supported_document(file: UploadFile) -> str:
             detail=SUPPORTED_DOCUMENT_MESSAGE,
         )
     return safe_name
+
+
+async def _read_document(file: UploadFile, visibility: str) -> bytes:
+    if visibility.strip().lower() not in {"student", "faculty"}:
+        raise HTTPException(status_code=400, detail='Visibility must be "student" or "faculty".')
+    content = await file.read(settings.max_upload_bytes + 1)
+    if len(content) > settings.max_upload_bytes:
+        limit = settings.max_upload_bytes // (1024 * 1024)
+        raise HTTPException(status_code=413, detail=f"Documents can be up to {limit} MB.")
+    return content
 
 
 def _version_existing_file(file_path: Path) -> str | None:
@@ -284,11 +285,7 @@ async def upload_document(
 ) -> dict[str, Any]:
     started_at = time.perf_counter()
 
-    auth_user = _verify_token_only(authorization)
-
-    from backend.database.neo4j_client import db_client as _db
-    profile = await asyncio.to_thread(_db.get_user_profile, auth_user)
-    role = normalize_role((profile or {}).get("role", auth_user.role_hint))
+    auth_user, profile, role = await _document_manager_profile(authorization)
     faculty_name = (profile or {}).get("name") or auth_user.display_name or auth_user.email or "Unknown"
 
     if not can_manage_documents(role):
@@ -301,11 +298,8 @@ async def upload_document(
     upload_dir = _resolve_upload_dir()
     file_path = upload_dir / safe_name
 
-    # Version existing file if it exists
+    content = await _read_document(file, visibility)
     _version_existing_file(file_path)
-
-    # Save new file
-    content = await file.read()
     file_path.write_bytes(content)
 
     # Ingest into ChromaDB
@@ -323,6 +317,9 @@ async def upload_document(
             error="timeout",
             duration_ms=int((time.perf_counter() - started_at) * 1000),
         )
+    except ValueError as exc:
+        file_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         return build_response(
             status="error",
@@ -377,11 +374,7 @@ async def upload_pdf_legacy(
     """Backward-compatible alias for /upload."""
     started_at = time.perf_counter()
 
-    auth_user = _faculty_only(authorization)
-
-    from backend.database.neo4j_client import db_client as _db
-    profile = await asyncio.to_thread(_db.get_user_profile, auth_user)
-    role = normalize_role((profile or {}).get("role", auth_user.role_hint))
+    auth_user, profile, role = await _document_manager_profile(authorization)
     faculty_name = (profile or {}).get("name") or auth_user.display_name or auth_user.email or "Unknown"
 
     if not can_manage_documents(role):
@@ -396,7 +389,8 @@ async def upload_pdf_legacy(
     upload_dir.mkdir(parents=True, exist_ok=True)
     file_path = upload_dir / safe_name
 
-    content = await file.read()
+    content = await _read_document(file, visibility)
+    _version_existing_file(file_path)
     file_path.write_bytes(content)
 
     try:
@@ -413,6 +407,9 @@ async def upload_pdf_legacy(
             error="timeout",
             duration_ms=int((time.perf_counter() - started_at) * 1000),
         )
+    except ValueError as exc:
+        file_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         return build_response(
             status="error",
@@ -464,11 +461,7 @@ async def delete_document(
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     started_at = time.perf_counter()
-    auth_user = verify_firebase_token(authorization)
-
-    from backend.database.neo4j_client import db_client as _db
-    profile = await asyncio.to_thread(_db.get_user_profile, auth_user)
-    role = normalize_role((profile or {}).get("role", auth_user.role_hint))
+    auth_user, profile, role = await _document_manager_profile(authorization)
 
     if not can_manage_documents(role):
         raise HTTPException(
@@ -493,6 +486,7 @@ async def delete_document(
     except Exception:
         pass
 
+    log_action(auth_user.uid, role, "delete_document", safe_name, None, "success" if removed_file else "not_found")
     if removed_file:
         answer = f"Document {safe_name} deleted successfully."
     else:

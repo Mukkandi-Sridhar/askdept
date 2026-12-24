@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>RAG Admin | Department AI</title>
+  <title>RAG Admin | {{APP_NAME}}</title>
   <link rel="stylesheet" href="/frontend/css/styles.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js" defer></script>
   <style>
@@ -597,10 +597,10 @@
   <div class="app-shell">
     <aside class="sidebar" id="app-sidebar">
       <div class="sidebar-brand-section">
-        <img class="sidebar-logo official-sidebar-logo" src="/frontend/assets/department_logo_cutout.png" alt="EIT CSE AI & ML logo" />
+        <img class="sidebar-logo official-sidebar-logo" src="{{LOGO_URL}}" alt="{{APP_NAME}} logo" />
         <div class="brand-text-stack">
-          <span class="brand-main">Department AI</span>
-          <span class="brand-sub">CSE AI & ML EIT</span>
+          <span class="brand-main">{{APP_NAME}}</span>
+          <span class="brand-sub">{{DEPARTMENT}} · {{COLLEGE}}</span>
         </div>
         <button class="sidebar-collapse-btn" id="sidebar-collapse-btn" type="button" aria-label="Collapse sidebar">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -650,7 +650,7 @@
             <path d="M4 7h16"></path><path d="M4 12h16"></path><path d="M4 17h16"></path>
           </svg>
         </button>
-        <div class="header-center-identity">EIT DEPARTMENT AI</div>
+        <div class="header-center-identity">{{APP_NAME}}</div>
       </header>
 
       <section class="rag-admin-page" aria-label="RAG administration dashboard">

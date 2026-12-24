@@ -3,12 +3,17 @@ import logging
 import re
 import time
 from typing import Any
-from neo4j import GraphDatabase
+from neo4j import GraphDatabase, unit_of_work
 
 from backend.auth.firebase_auth import AuthUser
 from backend.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+# Limits for the Cypher the model writes.
+QUERY_TIMEOUT_SECONDS = 5
+MAX_QUERY_ROWS = 200
+
 
 class Neo4jClient:
     def __init__(self):
@@ -84,7 +89,7 @@ class Neo4jClient:
                 data = doc.to_dict()
                 if data.get("role") in {"faculty", "student"}:
                     data["uid"] = uid
-                    logger.info(f"Profile fetched for uid={uid}: {data}")
+                    logger.info("Profile fetched for uid=%s role=%s", uid, data.get("role"))
                     return data
         except Exception as e:
             logger.warning(f"Firestore profile lookup failed: {e}")
@@ -97,7 +102,7 @@ class Neo4jClient:
                 "reg_no": auth_user.reg_no_hint,
                 "email": auth_user.email,
             }
-            logger.info(f"Profile fetched for uid={auth_user.uid}: {profile}")
+            logger.info("Profile fetched for uid=%s role=%s", auth_user.uid, profile.get("role"))
             return profile
 
         if auth_user.role_hint in {"faculty", "hod"} and auth_user.faculty_id_hint:
@@ -107,12 +112,12 @@ class Neo4jClient:
                 "faculty_id": auth_user.faculty_id_hint,
                 "email": auth_user.email,
             }
-            logger.info(f"Profile fetched for uid={auth_user.uid}: {profile}")
+            logger.info("Profile fetched for uid=%s role=%s", auth_user.uid, profile.get("role"))
             return profile
 
         if not self.driver:
             profile = {"role": auth_user.role_hint or "student", "uid": auth_user.uid}
-            logger.info(f"Profile fetched for uid={auth_user.uid}: {profile}")
+            logger.info("Profile fetched for uid=%s role=%s", auth_user.uid, profile.get("role"))
             return profile
             
         uid = auth_user.uid
@@ -139,19 +144,19 @@ class Neo4jClient:
                 # If they have a linked Student record (via reg_no string on User or link)
                 if record and record["reg_no"]:
                     profile["reg_no"] = record["reg_no"]
-                else:
-                    # Optional: link student by email if it exists
+                elif email and auth_user.email_verified:
+                    # Only a verified address proves this is the student's own account.
                     link_q = "MATCH (s:Student {email: $email}) MERGE (u:User {uid: $uid})-[:IS_STUDENT]->(s) SET u.reg_no = s.reg_no RETURN s.reg_no AS reg_no"
                     link_res = session.run(link_q, email=email, uid=uid).single()
                     if link_res:
                         profile["reg_no"] = link_res["reg_no"]
                         
-                logger.info(f"Profile fetched for uid={uid}: {profile}")
+                logger.info("Profile fetched for uid=%s role=%s", uid, profile.get("role"))
                 return profile
         except Exception as e:
             logger.error(f"Neo4j profile fetch error: {e}")
             profile = {"role": "student", "uid": uid}
-            logger.info(f"Profile fetched for uid={uid}: {profile}")
+            logger.info("Profile fetched for uid=%s role=%s", uid, profile.get("role"))
             return profile
 
 
@@ -465,7 +470,8 @@ class Neo4jClient:
             return {"error": "Database not connected", "suggestion": "fallback"}
 
         whitelist = {"MATCH", "WHERE", "RETURN", "WITH", "ORDER", "BY", "LIMIT", "UNWIND", "COUNT", "AS"}
-        blacklist = {"CREATE", "MERGE", "DELETE", "SET", "REMOVE", "DROP", "CALL", "INDEX", "CONSTRAINT"}
+        blacklist = {"CREATE", "MERGE", "DELETE", "SET", "REMOVE", "DROP", "CALL", "INDEX", "CONSTRAINT",
+                     "LOAD", "FOREACH", "SHOW", "USE", "ALTER", "GRANT", "DENY", "REVOKE", "TERMINATE", "USER", "CHATLOG"}
 
         upper_q = (cypher or "").upper()
         keywords = set(re.findall(r"\b[A-Z_]+\b", upper_q))
@@ -499,10 +505,10 @@ class Neo4jClient:
         # 2. Execution
         try:
             with self.driver.session() as session:
-                # Use execute_read for safety
+                @unit_of_work(timeout=QUERY_TIMEOUT_SECONDS)
                 def _tx(tx):
                     result = tx.run(cypher)
-                    return [record.data() for record in result]
+                    return [record.data() for record in result.fetch(MAX_QUERY_ROWS + 1)]
                 
                 results = session.execute_read(_tx)
                 # Flatten the data() return if it's just 's' or similar
@@ -519,7 +525,11 @@ class Neo4jClient:
                             normalized_row[normalized_key] = value
                         flattened.append(normalized_row)
 
-                return {"data": flattened, "error": None}
+                return {
+                    "data": flattened[:MAX_QUERY_ROWS],
+                    "truncated": len(flattened) > MAX_QUERY_ROWS,
+                    "error": None,
+                }
         except Exception as e:
             logger.error(f"Cypher Query Failed: {e}")
             return {"error": str(e), "suggestion": "retry"}

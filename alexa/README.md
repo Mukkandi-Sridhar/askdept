@@ -2,7 +2,7 @@
 
 This lets people talk to the department assistant through an Echo Show (or any Echo, without the screen card). Say "Alexa, open Department Assistant", then ask:
 
-- "Who heads the AI and ML department?"
+- "Who heads the department?"
 - "Top five students by CGPA"
 - "Who knows Python?"
 - "Update Arjun's attendance to 85"
@@ -28,7 +28,7 @@ The session keeps the last six turns, so "What does he teach?" works after "Who 
 
 **Speech recognition gets words wrong.** "CGPA" often arrives as "CD player". The prompt lists the common mistakes, and student names are matched by similarity rather than exact spelling.
 
-**A misheard command could change the wrong record.** The prompt tells the agent to read back the student, field and new value, and to wait for a spoken "yes" before it writes. Every change goes to the audit log.
+**A misheard command could change the wrong record.** The server holds every change, the assistant reads back the student, field and new value, and nothing is written unless the next thing it hears is "yes". Every change goes to the audit log.
 
 ## Setup
 

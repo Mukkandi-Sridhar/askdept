@@ -11,3 +11,5 @@ Only the latest version on `main` gets fixes.
 - Turn off self sign-up in Firebase Authentication if only staff should create accounts.
 - Keep `.env`, the service account key and your data files out of git.
 - The Alexa skill answers with faculty access to anyone who can speak to the device. Turn it off when it's unattended.
+- A student record is linked to a login by email only when that email is verified. Accounts made with the scripts are linked directly.
+- Answers can still be influenced by text inside uploaded documents. Changes wait for a "yes", but read what you are confirming.

@@ -262,7 +262,7 @@ function stopActiveRequest() {
 }
 
 function sanitizeHtml(html) {
-  return window.DOMPurify ? window.DOMPurify.sanitize(html) : html;
+  return window.DOMPurify.sanitize(html);
 }
 
 function escapeHtml(value) {
@@ -276,7 +276,7 @@ function escapeHtml(value) {
 
 function renderMarkdown(text) {
   configureMarkdownRenderer();
-  if (!window.marked) {
+  if (!window.marked || !window.DOMPurify) {
     const p = document.createElement("p");
     p.textContent = text || "";
     return p.outerHTML;
@@ -301,7 +301,7 @@ function toolSummaryLabel(tool) {
     get_student_profile: "Fetched student profile",
     search_students: "Searched student records",
     search_department_documents: "Searched department documents",
-    update_student_data: "Updated student record",
+    update_student_data: "Student record change",
     get_audit_log: "Read audit log",
     list_documents: "Listed uploaded documents",
   };

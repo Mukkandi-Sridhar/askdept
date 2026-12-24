@@ -15,7 +15,7 @@ from mcp.types import (
 from pydantic import AnyUrl
 
 from backend.database.neo4j_client import db_client
-from backend.rag.retrieve import retrieve_documents as retrieve_documents_from_rag
+from backend.rag.retrieve import retrieve_documents as retrieve_documents_from_rag, student_visible_sources
 from backend.database.validation import validate_student, validate_student_update
 from backend.core.audit import log_action
 from backend.core.config import settings
@@ -63,7 +63,7 @@ async def list_resources() -> list[Resource]:
     return [
         Resource(
             uri=AnyUrl("academic://config"),
-            name="Department AI Configuration",
+            name="Configuration",
             description="Global settings and status of the department assistant.",
             mimeType="application/json",
         )
@@ -74,7 +74,7 @@ async def read_resource(uri: AnyUrl) -> str:
     """Read specific academic resources."""
     if str(uri) == "academic://config":
         return json.dumps({
-            "name": "Department AI",
+            "name": settings.app_name,
             "version": "1.0.0-mcp",
             "capabilities": ["student_lookup", "rag_search", "admin_ops"]
         })
@@ -127,7 +127,7 @@ async def list_tools() -> list[Tool]:
             inputSchema={
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "The user's full question in natural language, e.g. 'who is the principal of EIT', not a single keyword"}
+                    "query": {"type": "string", "description": "The user's full question in natural language, e.g. 'who is the principal of the college', not a single keyword"}
                 },
                 "required": ["query"]
             }
@@ -417,6 +417,9 @@ async def process_tool_call(
                 for f in settings.upload_dir.iterdir()
                 if f.is_file() and f.suffix.lower() in SUPPORTED_DOCUMENT_EXTENSIONS
             )
+            if not can_manage_documents(role):
+                visible = await asyncio.to_thread(student_visible_sources)
+                docs = [name for name in docs if name in visible]
             return [TextContent(type="text", text=json.dumps(docs, indent=2))]
 
         elif name == "delete_department_document":
@@ -516,7 +519,10 @@ async def process_tool_call(
             if not data:
                 return [TextContent(type="text", text="No records matched the criteria.")]
                 
-            return [TextContent(type="text", text=json.dumps(data, indent=2, default=str))]
+            text = json.dumps(data, indent=2, default=str)
+            if result.get("truncated"):
+                text += f"\n\nOnly the first {len(data)} rows are shown. Use count() for totals."
+            return [TextContent(type="text", text=text)]
 
         elif name == "get_audit_log":
             denied = _require_policy(can_run_analytics(role))
@@ -570,4 +576,4 @@ async def process_tool_call(
 
     except Exception as e:
         logger.error(f"Tool {name} execution failed: {e}")
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text="Error: the tool failed. The details are in the server log.")]

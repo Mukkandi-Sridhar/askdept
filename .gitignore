@@ -21,11 +21,11 @@ students_data*.csv
 error_traceback.log
 faculty_data.json
 
-# Expo film build outputs
-promo/node_modules/
-promo/*.mp4
-promo/stills/
-promo/footage/
+# Your own college: profile, logos and promo material stay out of the repository
+knowledge/*
+!knowledge/example_college_profile.txt
+frontend/assets/local/
+promo/
 
 # Generated logins
 student_logins.csv

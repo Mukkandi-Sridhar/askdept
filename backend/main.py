@@ -1,4 +1,6 @@
 import asyncio
+import html
+import json
 import logging
 import os
 import traceback
@@ -7,7 +9,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, Response, Header
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.routing import Route
 from fastapi.staticfiles import StaticFiles
 
@@ -19,6 +21,7 @@ from backend.api.observability import router as observability_router
 from backend.api.resume import router as resume_router
 from backend.api.alexa import router as alexa_router
 from backend.auth.firebase_auth import verify_firebase_token
+from backend.core.config import settings
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -30,7 +33,6 @@ async def _keep_openai_connections_warm(interval_seconds: float = 30.0) -> None:
     free; the embedding ping costs a negligible fraction of a cent per day."""
     from backend.llm.brain import _get_openai_client
     from backend.rag.embeddings import get_embeddings
-    from backend.core.config import settings
 
     while True:
         await asyncio.sleep(interval_seconds)
@@ -54,7 +56,6 @@ async def lifespan(app: FastAPI):
         logger.error("Failed to initialize SSE Transport: %s", e)
         app.state.sse = None
 
-    from backend.core.config import settings
     required = {
         "OPENAI_API_KEY": settings.openai_api_key,
         "NEO4J_URI": settings.NEO4J_URI,
@@ -108,7 +109,7 @@ async def lifespan(app: FastAPI):
     flush_on_shutdown()
 
 app = FastAPI(
-    title="Department AI MVP", 
+    title=settings.app_name, 
     version="1.1.0-mcp",
     lifespan=lifespan
 )
@@ -231,6 +232,31 @@ app.mount("/frontend", StaticFiles(directory=str(FRONTEND_DIR)), name="frontend"
 
 
 
+def _page(name: str) -> HTMLResponse:
+    """Serve a page with the college's name, logo and email domain filled in."""
+    page = (FRONTEND_DIR / name).read_text(encoding="utf-8")
+    for placeholder, value in {
+        "APP_NAME": settings.app_name,
+        "COLLEGE": settings.college_short_name,
+        "DEPARTMENT": settings.department_name,
+        "EMAIL_DOMAIN": settings.email_domain,
+        "LOGO_URL": settings.logo_url,
+    }.items():
+        page = page.replace("{{" + placeholder + "}}", html.escape(value))
+    return HTMLResponse(page)
+
+
+@app.get("/config.js", include_in_schema=False)
+def frontend_config():
+    firebase = {key: value for key, value in settings.firebase_web_config.items() if value}
+    return Response(
+        f"export const firebaseConfig = {json.dumps(firebase)};\n"
+        f"export const emailDomain = {json.dumps(settings.email_domain)};\n",
+        media_type="text/javascript",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
 @app.get("/")
 def frontend_index():
     # Hardened redirect
@@ -242,32 +268,32 @@ def frontend_index():
 
 @app.get("/login")
 def frontend_login():
-    return FileResponse(FRONTEND_DIR / "login.html")
+    return _page("login.html")
 
 
 @app.get("/dashboard")
 def frontend_dashboard():
-    return FileResponse(FRONTEND_DIR / "dashboard.html")
+    return _page("dashboard.html")
 
 
 @app.get("/profile")
 def frontend_profile():
-    return FileResponse(FRONTEND_DIR / "profile.html")
+    return _page("profile.html")
 
 
 @app.get("/documents")
 def frontend_documents():
-    return FileResponse(FRONTEND_DIR / "documents.html")
+    return _page("documents.html")
 
 
 @app.get("/rag-admin")
 def frontend_rag_admin():
-    return FileResponse(FRONTEND_DIR / "rag_admin.html")
+    return _page("rag_admin.html")
 
 
 @app.get("/observability")
 def frontend_observability():
-    return FileResponse(FRONTEND_DIR / "observability.html")
+    return _page("observability.html")
 
 
 @app.get("/health")

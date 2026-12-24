@@ -1,7 +1,9 @@
 import {
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
 } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js";
 
+import { emailDomain } from "/config.js";
 import { auth, authReady } from "./firebase_app.js";
 import { routes, goTo } from "./routes.js";
 import { redirectAuthenticatedUser } from "./shell.js";
@@ -17,20 +19,42 @@ function setStatus(message, isError = false) {
 }
 
 
+function enteredEmail() {
+  const value = document.querySelector("#email")?.value.trim() || "";
+  // A register number on its own is short for that student's college address
+  return value && !value.includes("@") ? `${value.toLowerCase()}@${emailDomain}` : value;
+}
+
+
+async function handleForgotPassword(event) {
+  event.preventDefault();
+  const email = enteredEmail();
+  if (!email) {
+    setStatus("Enter your email or register number first.", true);
+    return;
+  }
+  try {
+    await authReady;
+    await sendPasswordResetEmail(auth, email);
+  } catch (error) {
+    if (error.code !== "auth/user-not-found") {
+      console.error("Password reset failed:", error);
+      setStatus("Could not send the reset email. Please try again later.", true);
+      return;
+    }
+  }
+  setStatus("If that account exists, a reset link has been sent to its email.");
+}
+
+
 async function handleLogin(event) {
   event.preventDefault();
 
-  const emailInput = document.querySelector("#email");
   const passwordInput = document.querySelector("#password");
   const submitButton = event.target.querySelector("button[type='submit']");
   
-  let email = emailInput?.value.trim() || "";
+  const email = enteredEmail();
   const password = passwordInput?.value || "";
-
-  // Smart Identity Matching: Auto-append domain if user only entered Reg No
-  if (email && !email.includes("@")) {
-      email = `${email.toLowerCase()}@example.edu`;
-  }
 
   if (!email || !password) {
       setStatus("Please fill in both fields.", true);
@@ -89,6 +113,7 @@ function initLoginPage() {
   if (form) {
     form.addEventListener("submit", handleLogin);
   }
+  document.querySelector("#forgot-link")?.addEventListener("click", handleForgotPassword);
 
   redirectAuthenticatedUser();
 }

@@ -1,8 +1,8 @@
 """Index the college knowledge base into department document search (web chat + Alexa).
 
 Indexes:
-  - knowledge/eit_college_profile.txt: public facts from the official college website (committed).
-  - A CSE (AI & ML) faculty directory generated from faculty_data.json (private, gitignored).
+  - The college profile: KNOWLEDGE_FILE, by default knowledge/example_college_profile.txt.
+  - A faculty directory generated from faculty_data.json (private, gitignored).
     Phone numbers, emails, dates of birth and membership IDs are left out because answers
     can be spoken aloud in public.
 
@@ -12,6 +12,7 @@ person's facts never share a chunk with another's. Re-running replaces the previ
 Usage: python scripts/index_knowledge.py
 """
 
+import argparse
 import json
 import os
 import re
@@ -30,9 +31,17 @@ load_dotenv(ROOT / ".env", encoding="utf-8-sig")
 from backend.core.config import settings
 from backend.rag.ingest import _index_sections
 
-PROFILE_SOURCE = ROOT / "knowledge" / "eit_college_profile.txt"
+PROFILE_SOURCE = ROOT / (os.getenv("KNOWLEDGE_FILE") or "knowledge/example_college_profile.txt")
 FACULTY_DATA = Path(os.getenv("FACULTY_DATA_PATH", ROOT / "faculty_data.json"))
-DIRECTORY_NAME = "eit_cseaiml_faculty_directory.txt"
+DEPARTMENT = settings.department_name
+COLLEGE = settings.college_short_name
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+DIRECTORY_NAME = f"{_slug(COLLEGE)}_{_slug(DEPARTMENT)}_faculty_directory.txt"
 
 PUBLICATION_LABELS = {
     "text_books": "text books",
@@ -77,11 +86,11 @@ def _faculty_sections(f: dict) -> list[str]:
     title = "Professor and Head of the Department (HOD)" if is_hod else f.get("designation", "Faculty member")
     # Questions often name the role, not the person ("achievements of the HOD"), so each of the
     # HOD's sections says so; otherwise the search can't connect "HOD" to these facts.
-    label = f"{name}, HOD of CSE (AI & ML)" if is_hod else name
+    label = f"{name}, HOD of {DEPARTMENT}" if is_hod else name
     profile = [
-        f"CSE (AI & ML) FACULTY PROFILE - {label}.",
+        f"{DEPARTMENT} FACULTY PROFILE - {label}.",
         f"Question: Tell me about {name}.",
-        f"{name} is {title} in the CSE (AI & ML) department at EIT (Example Institute of Technology), Sampletown.",
+        f"{name} is {title} in the {DEPARTMENT} department at {COLLEGE} ({settings.college_name}).",
     ]
     if f.get("experience_text"):
         profile.append(f"{name} has {f['experience_text']} of teaching experience.")
@@ -98,7 +107,7 @@ def _faculty_sections(f: dict) -> list[str]:
 
     roles = [_MEMBERSHIP_ID.sub("", r).strip(" ,") for r in f.get("memberships_roles") or []]
     teaching = [
-        f"CSE (AI & ML) FACULTY - {label}: subjects, roles, achievements and awards.",
+        f"{DEPARTMENT} FACULTY - {label}: subjects, roles, achievements and awards.",
         f"Question: What does {name} teach? What are the achievements of {'the HOD' if is_hod else name}?",
     ]
     if f.get("courses"):
@@ -138,4 +147,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    argparse.ArgumentParser(description="Index the college profile and faculty directory.").parse_args()
     main()

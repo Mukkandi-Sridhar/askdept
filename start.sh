@@ -1,6 +1,6 @@
 #!/bin/bash
 
-echo "Starting Department AI..."
+echo "Starting AskDept..."
 
 # 1. Check if virtual environment exists
 if [ ! -d ".venv" ]; then
