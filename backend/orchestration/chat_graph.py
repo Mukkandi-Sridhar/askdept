@@ -35,7 +35,7 @@ async def _tool_executor(
                 return "Permission denied: You can only access your own academic records."
             # Tool-layer ownership enforcement: student profile lookups are forced to self.
             tool_args["query"] = reg_no
-        elif tool_name not in {"search_department_documents", "list_documents", "search_resumes"}:  # RESUME-ADDED
+        elif tool_name not in {"search_department_documents", "list_documents", "search_resumes"}:
             return "Permission denied for this tool."
 
     results = await process_tool_call(

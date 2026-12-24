@@ -17,6 +17,7 @@ from pydantic import AnyUrl
 from backend.database.neo4j_client import db_client
 from backend.rag.retrieve import retrieve_documents as retrieve_documents_from_rag
 from backend.database.validation import validate_student, validate_student_update
+from backend.core.audit import log_action
 from backend.core.config import settings
 from backend.core.policy import can_manage_documents, can_mutate_student_data, can_run_analytics, normalize_role
 
@@ -39,7 +40,22 @@ _ACTOR_CONTEXT: contextvars.ContextVar[tuple[str, str, str | None]] = contextvar
 
 def set_mcp_actor_context(uid: str, role: str, reg_no: str | None) -> None:
     _ACTOR_CONTEXT.set((uid, role, reg_no))
-SUPPORTED_DOCUMENT_EXTENSIONS = {".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".txt", ".csv", ".jpg", ".jpeg", ".png"}  # FIXED: list every upload extension supported by ingestion.
+
+
+_audit_tasks: set[asyncio.Task] = set()
+
+
+def _audit(actor_uid: str, role: str, action: str, target: str, fields: dict | None, success: bool) -> None:
+    """Record a data change without making the caller wait on Firestore."""
+    task = asyncio.create_task(
+        asyncio.to_thread(log_action, actor_uid, role, action, target, fields, "success" if success else "failed")
+    )
+    # The event loop only keeps weak references to tasks.
+    _audit_tasks.add(task)
+    task.add_done_callback(_audit_tasks.discard)
+
+
+SUPPORTED_DOCUMENT_EXTENSIONS = {".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".txt", ".csv", ".jpg", ".jpeg", ".png"}
 
 @app.list_resources()
 async def list_resources() -> list[Resource]:
@@ -65,6 +81,9 @@ async def read_resource(uri: AnyUrl) -> str:
     
     if str(uri).startswith("academic://profile/"):
         reg_no = str(uri).split("/")[-1].upper()
+        _, actor_role, actor_reg_no = _ACTOR_CONTEXT.get()
+        if not can_run_analytics(actor_role) and reg_no != actor_reg_no:
+            raise PermissionError("You can only access your own academic record.")
         data = db_client.get_student_data(reg_no)
         if not data:
             raise ValueError(f"Student {reg_no} not found")
@@ -78,11 +97,11 @@ async def list_tools() -> list[Tool]:
     tools = [
         Tool(
             name="get_student_profile",
-            description="Retrieve the complete academic profile for a student. Accepts either a Registration Number (e.g. 21XX1A0501) or a student name (e.g. Sridhar). The system automatically determines which type of query it is.",
+            description="Retrieve the complete academic profile for a student. Accepts either a Registration Number (e.g. 21XX1A0501) or a student name (e.g. Arjun). The system automatically determines which type of query it is.",
             inputSchema={
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Registration Number OR student name. Examples: '21XX1A0501' or 'Sridhar' or 'Ammar'"}
+                    "query": {"type": "string", "description": "Registration Number OR student name. Examples: '21XX1A0501' or 'Arjun' or 'Meghana'"}
                 },
                 "required": ["query"]
             }
@@ -194,14 +213,14 @@ async def list_tools() -> list[Tool]:
                     "Advanced read-only search using Cypher query. Use for filters, counts, "
                     "comparisons, and partial/fuzzy student name searches. For name searches "
                     "always use case-insensitive Cypher such as "
-                    "WHERE toLower(coalesce(s.name, '')) CONTAINS toLower('eranna'). "
+                    "WHERE toLower(coalesce(s.name, '')) CONTAINS toLower('arjun'). "
                     "Student properties are dynamic; known common fields include reg_no, name, "
                     "email, gender, cgpa, backlogs, attendance, category, updated_at."
                 ),
                 inputSchema={
                     "type": "object",
                     "properties": {
-                        "cypher": {"type": "string", "description": "Read-only Cypher query. Example: MATCH (s:Student) WHERE toLower(coalesce(s.name, '')) CONTAINS toLower('eranna') RETURN s.reg_no, s.name"}
+                        "cypher": {"type": "string", "description": "Read-only Cypher query. Example: MATCH (s:Student) WHERE toLower(coalesce(s.name, '')) CONTAINS toLower('arjun') RETURN s.reg_no, s.name"}
                     },
                     "required": ["cypher"]
                 }
@@ -219,30 +238,30 @@ async def list_tools() -> list[Tool]:
             )
         ])
 
-    tools.append(  # RESUME-ADDED
-        Tool(  # RESUME-ADDED
-            name="search_resumes",  # RESUME-ADDED
-            description=(  # RESUME-ADDED
-                "Search student resumes. Use when asked about who has "  # RESUME-ADDED
-                "specific skills, internships, certifications, projects, "  # RESUME-ADDED
-                "or work experience. Examples: 'who did internship at "  # RESUME-ADDED
-                "Microsoft', 'who knows React', 'who has AWS certification', "  # RESUME-ADDED
-                "'which students worked at a startup', 'who can help me "  # RESUME-ADDED
-                "with Python'. Faculty see full resume content. Students "  # RESUME-ADDED
-                "see classmate names and skill snippets only (no PII)."  # RESUME-ADDED
-            ),  # RESUME-ADDED
-            inputSchema={  # RESUME-ADDED
-                "type": "object",  # RESUME-ADDED
-                "properties": {  # RESUME-ADDED
-                    "query": {  # RESUME-ADDED
-                        "type": "string",  # RESUME-ADDED
-                        "description": "Natural language skills or experience query",  # RESUME-ADDED
-                    }  # RESUME-ADDED
-                },  # RESUME-ADDED
-                "required": ["query"],  # RESUME-ADDED
-            },  # RESUME-ADDED
-        )  # RESUME-ADDED
-    )  # RESUME-ADDED
+    tools.append(
+        Tool(
+            name="search_resumes",
+            description=(
+                "Search student resumes. Use when asked about who has "
+                "specific skills, internships, certifications, projects, "
+                "or work experience. Examples: 'who did internship at "
+                "Microsoft', 'who knows React', 'who has AWS certification', "
+                "'which students worked at a startup', 'who can help me "
+                "with Python'. Faculty see full resume content. Students "
+                "see classmate names and skill snippets only (no PII)."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Natural language skills or experience query",
+                    }
+                },
+                "required": ["query"],
+            },
+        )
+    )
 
     return tools
 
@@ -393,11 +412,11 @@ async def process_tool_call(
             return [TextContent(type="text", text=json.dumps(payload, indent=2, default=str))]
 
         elif name == "list_documents":
-            docs = [] if not settings.upload_dir.exists() else sorted(  # FIXED: keep missing upload dirs from raising while listing supported types.
-                f.name  # FIXED: expose only filenames, matching the previous API shape.
-                for f in settings.upload_dir.iterdir()  # FIXED: inspect all uploads instead of only PDFs.
-                if f.is_file() and f.suffix.lower() in SUPPORTED_DOCUMENT_EXTENSIONS  # FIXED: include every supported extension.
-            )  # FIXED: complete sorted supported document listing.
+            docs = [] if not settings.upload_dir.exists() else sorted(
+                f.name
+                for f in settings.upload_dir.iterdir()
+                if f.is_file() and f.suffix.lower() in SUPPORTED_DOCUMENT_EXTENSIONS
+            )
             return [TextContent(type="text", text=json.dumps(docs, indent=2))]
 
         elif name == "delete_department_document":
@@ -406,14 +425,15 @@ async def process_tool_call(
                 return denied
             filename = str(arguments.get("filename", "")).strip()
             if not filename: return [TextContent(type="text", text="Error: filename required.")]
-            filename = Path(filename).name  # FIXED: align filesystem and Chroma source cleanup on the stored basename.
-            file_path = settings.upload_dir / filename  # FIXED: reuse the sanitized basename for deletion.
+            filename = Path(filename).name
+            file_path = settings.upload_dir / filename
             if file_path.exists(): file_path.unlink()
-            from backend.rag.chroma_store import COLLECTION_NAME, get_chroma_client  # FIXED: access Chroma for chunk cleanup after file deletion.
-            client = get_chroma_client()  # FIXED: reuse existing Chroma client when available.
-            if client:  # FIXED: skip vector cleanup gracefully when Chroma is unavailable.
-                col = client.get_or_create_collection(COLLECTION_NAME)  # FIXED: get the department document collection for cleanup.
-                col.delete(where={"source": filename})  # FIXED: remove chunks associated with the deleted source file.
+            from backend.rag.chroma_store import COLLECTION_NAME, get_chroma_client
+            client = get_chroma_client()
+            if client:
+                col = client.get_or_create_collection(COLLECTION_NAME)
+                col.delete(where={"source": filename})
+            _audit(actor_uid, role, "delete_document", filename, None, True)
             return [TextContent(type="text", text=f"Deleted {filename}")]
 
         elif name == "update_student_data":
@@ -434,7 +454,8 @@ async def process_tool_call(
                         "The requested fields may be empty or protected identity/security fields."
                     ),
                 )]
-            success = await asyncio.to_thread(db_client.update_student_data, reg_no, fields)
+            success = await asyncio.to_thread(db_client.update_student_data, reg_no, dict(fields))
+            _audit(actor_uid, role, "update_student", reg_no, fields, success)
             if not success:
                 return [TextContent(type="text", text=f"Failed: student {reg_no} was not updated.")]
             updated = await asyncio.to_thread(db_client.get_student_data, reg_no)
@@ -450,7 +471,9 @@ async def process_tool_call(
             denied = _require_policy(can_mutate_student_data(role))
             if denied:
                 return denied
-            success = await asyncio.to_thread(db_client.add_student, validate_student(arguments.get("data", {})))
+            student = validate_student(arguments.get("data", {}))
+            success = await asyncio.to_thread(db_client.add_student, dict(student))
+            _audit(actor_uid, role, "add_student", str(student.get("reg_no", "")), student, success)
             return [TextContent(type="text", text="Success" if success else "Failed")]
 
         elif name == "remove_student":
@@ -459,6 +482,7 @@ async def process_tool_call(
                 return denied
             reg_no = arguments.get("reg_no", "").strip().upper()
             success = await asyncio.to_thread(db_client.remove_student, reg_no)
+            _audit(actor_uid, role, "remove_student", reg_no, None, success)
             return [TextContent(type="text", text="Success" if success else "Failed")]
 
         elif name == "list_students":
@@ -502,12 +526,12 @@ async def process_tool_call(
             entries = await asyncio.to_thread(db_client.get_audit_log, limit)
             return [TextContent(type="text", text=json.dumps(entries, indent=2, default=str))]
 
-        elif name == "search_resumes":  # RESUME-ADDED
-            query = str(arguments.get("query") or "").strip()  # RESUME-ADDED
-            if not query:  # RESUME-ADDED
-                return [TextContent(type="text", text="Error: query required.")]  # RESUME-ADDED
-            from backend.api.resume import _search_resumes  # RESUME-ADDED
-            results = await asyncio.to_thread(_search_resumes, query, role=role, k=5)  # RESUME-ADDED
+        elif name == "search_resumes":
+            query = str(arguments.get("query") or "").strip()
+            if not query:
+                return [TextContent(type="text", text="Error: query required.")]
+            from backend.api.resume import _search_resumes
+            results = await asyncio.to_thread(_search_resumes, query, role=role, k=5)
             # Semantic search always returns the nearest resumes, even when the query names a student
             # who never uploaded one; report named students' actual upload status so it isn't misattributed.
             named = await asyncio.to_thread(db_client.find_student_by_query, query)
@@ -515,32 +539,32 @@ async def process_tool_call(
                 {"name": s.get("name"), "reg_no": s.get("reg_no"), "has_uploaded_resume": bool(s.get("has_resume"))}
                 for s in named[:5]
             ]
-            if not results:  # RESUME-ADDED
-                return [TextContent(  # RESUME-ADDED
-                    type="text",  # RESUME-ADDED
-                    text=(  # RESUME-ADDED
-                        "No student resumes matched that query. "  # RESUME-ADDED
-                        "Students may not have uploaded resumes yet."  # RESUME-ADDED
-                    ),  # RESUME-ADDED
-                )]  # RESUME-ADDED
-            payload = {  # RESUME-ADDED
-                "query": query,  # RESUME-ADDED
-                "role_used": role,  # RESUME-ADDED
-                "result_count": len(results),  # RESUME-ADDED
-                "note": (  # RESUME-ADDED
-                    "Full resume content returned (faculty view)."  # RESUME-ADDED
-                    if role in {"faculty", "hod", "admin"}  # RESUME-ADDED
-                    else "Peer names and skill snippets only (student view). Contact info is hidden."  # RESUME-ADDED
-                ),  # RESUME-ADDED
-                "results": results,  # RESUME-ADDED
-            }  # RESUME-ADDED
+            if not results:
+                return [TextContent(
+                    type="text",
+                    text=(
+                        "No student resumes matched that query. "
+                        "Students may not have uploaded resumes yet."
+                    ),
+                )]
+            payload = {
+                "query": query,
+                "role_used": role,
+                "result_count": len(results),
+                "note": (
+                    "Full resume content returned (faculty view)."
+                    if role in {"faculty", "hod", "admin"}
+                    else "Peer names and skill snippets only (student view). Contact info is hidden."
+                ),
+                "results": results,
+            }
             if named_students:
                 payload["named_students"] = named_students
                 payload["attribution"] = (
                     "Each result belongs only to its student_name. A named student with "
                     "has_uploaded_resume=false has no resume; never attribute other students' results to them."
                 )
-            return [TextContent(type="text", text=json.dumps(payload, indent=2, default=str))]  # RESUME-ADDED
+            return [TextContent(type="text", text=json.dumps(payload, indent=2, default=str))]
 
         raise ValueError(f"Unknown tool: {name}")
 

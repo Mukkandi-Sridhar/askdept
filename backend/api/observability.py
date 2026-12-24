@@ -2,17 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import csv  # CHANGED: build CSV export rows for the new download endpoint.
-import io  # CHANGED: stream CSV content without writing a temporary file.
+import csv
+import io
 import logging
 import time
-from collections import Counter, defaultdict  # CHANGED: compute repeated query counts for stats enrichment.
-from datetime import date, datetime, timedelta, timezone  # CHANGED: build seven-day latency trend buckets.
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-import httpx  # CHANGED: use non-blocking HTTP client inside async observability routes.
+import httpx
 from fastapi import APIRouter, Header, HTTPException, status
-from fastapi.responses import StreamingResponse  # CHANGED: return downloadable CSV exports.
+from fastapi.responses import StreamingResponse
 
 from backend.auth.firebase_auth import dev_profile_from_auth_user, verify_firebase_token
 from backend.core.config import settings
@@ -24,8 +24,8 @@ router = APIRouter(prefix="/api/observability", tags=["observability"])
 
 _OBSERVABILITY_ROLES = {"faculty", "admin", "hod"}
 _LANGFUSE_TIMEOUT_SECONDS = 12
-_STATS_CACHE_TTL_SECONDS = 60  # CHANGED: keep stats response caching explicit for dashboard refreshes.
-_stats_cache: tuple[float, dict[str, Any]] | None = None  # CHANGED: cache latest stats payload between refreshes.
+_STATS_CACHE_TTL_SECONDS = 60
+_stats_cache: tuple[float, dict[str, Any]] | None = None
 
 
 def _duration_ms(started_at: float) -> int:
@@ -73,12 +73,12 @@ def _langfuse_headers() -> dict[str, str]:
     return {"Authorization": f"Basic {token}"}
 
 
-async def _fetch_langfuse_json(path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:  # CHANGED: make Langfuse fetch non-blocking for async routes.
-    url = f"{_langfuse_host()}/api/public/{path.lstrip('/')}"  # CHANGED: keep the existing public API URL construction.
+async def _fetch_langfuse_json(path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    url = f"{_langfuse_host()}/api/public/{path.lstrip('/')}"
     try:
-        async with httpx.AsyncClient(timeout=_LANGFUSE_TIMEOUT_SECONDS) as client:  # CHANGED: use async client instead of requests.
-            response = await client.get(url, headers=_langfuse_headers(), params=params or {})  # CHANGED: await the HTTP request directly.
-    except httpx.HTTPError as exc:  # CHANGED: handle httpx transport/request errors.
+        async with httpx.AsyncClient(timeout=_LANGFUSE_TIMEOUT_SECONDS) as client:
+            response = await client.get(url, headers=_langfuse_headers(), params=params or {})
+    except httpx.HTTPError as exc:
         logger.warning("Langfuse API request failed: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -276,9 +276,9 @@ def _project_id_from_trace(trace: dict[str, Any]) -> str:
     return str(trace.get("projectId") or trace.get("project_id") or "").strip()
 
 
-async def _project_id_from_projects() -> str:  # CHANGED: project lookup now awaits the async Langfuse client.
+async def _project_id_from_projects() -> str:
     try:
-        payload = await _fetch_langfuse_json("projects")  # CHANGED: remove thread wrapper around async fetch.
+        payload = await _fetch_langfuse_json("projects")
     except HTTPException:
         return ""
     projects = _extract_items(payload, "projects")
@@ -367,9 +367,9 @@ def _clean_trace(trace: dict[str, Any], project_id: str) -> dict[str, Any]:
         "timestamp": _timestamp_text(trace),
         "input": trace.get("input"),
         "metadata": metadata,
-        "role": metadata.get("role", "unknown"),  # CHANGED: expose metadata role directly for dashboard filters.
-        "model": str(metadata.get("model") or ""),  # CHANGED: expose model directly for trace table/detail.
-        "user_id": str(trace.get("userId") or trace.get("user_id") or metadata.get("reg_no") or "").strip(),  # CHANGED: preserve user identifier for active-user analytics.
+        "role": metadata.get("role", "unknown"),
+        "model": str(metadata.get("model") or ""),
+        "user_id": str(trace.get("userId") or trace.get("user_id") or metadata.get("reg_no") or "").strip(),
         "latency": latency,
         "scores": scores,
         "usage": {"total_tokens": tokens},
@@ -377,13 +377,13 @@ def _clean_trace(trace: dict[str, Any], project_id: str) -> dict[str, Any]:
     }
 
 
-def _trace_date(trace: dict[str, Any]) -> date | None:  # CHANGED: normalize trace timestamps for day-bucket analytics.
-    timestamp = _parse_timestamp(trace.get("timestamp"))  # CHANGED: reuse cleaned trace timestamp text.
-    return timestamp.astimezone(timezone.utc).date() if timestamp else None  # CHANGED: compare dates in UTC consistently.
+def _trace_date(trace: dict[str, Any]) -> date | None:
+    timestamp = _parse_timestamp(trace.get("timestamp"))
+    return timestamp.astimezone(timezone.utc).date() if timestamp else None
 
 
-def _trace_query(trace: dict[str, Any]) -> str:  # CHANGED: extract readable query text for top-query analytics/export.
-    return _trace_input_value(trace.get("input")).strip()  # CHANGED: support string/list/dict trace inputs.
+def _trace_query(trace: dict[str, Any]) -> str:
+    return _trace_input_value(trace.get("input")).strip()
 
 
 def _trace_tags(trace: dict[str, Any]) -> list[str]:
@@ -472,45 +472,45 @@ def _audit_rows_from_firestore() -> list[dict[str, Any]]:
     return audit
 
 
-def _normalized_role(value: Any) -> str:  # CHANGED: collapse roles into dashboard buckets.
-    role = str(value or "").strip().lower()  # CHANGED: normalize metadata role values.
-    if role == "student":  # CHANGED: keep student bucket explicit.
-        return "student"  # CHANGED: dashboard expects this key.
-    if role in {"faculty", "hod", "admin"}:  # CHANGED: count elevated roles with faculty activity.
-        return "faculty"  # CHANGED: dashboard expects this key.
-    return "unknown"  # CHANGED: preserve an explicit unknown bucket.
+def _normalized_role(value: Any) -> str:
+    role = str(value or "").strip().lower()
+    if role == "student":
+        return "student"
+    if role in {"faculty", "hod", "admin"}:
+        return "faculty"
+    return "unknown"
 
 
-def _latency_trend(traces: list[dict[str, Any]]) -> list[dict[str, Any]]:  # CHANGED: build seven-day latency trend for dashboard sparkline.
-    today = _today_utc()  # CHANGED: anchor trend to current UTC day.
-    buckets: dict[date, list[int]] = {today - timedelta(days=offset): [] for offset in range(6, -1, -1)}  # CHANGED: oldest-first day buckets.
-    for trace in traces:  # CHANGED: aggregate each cleaned trace into a day bucket.
-        trace_day = _trace_date(trace)  # CHANGED: parse cleaned timestamp once.
-        if trace_day in buckets:  # CHANGED: ignore traces outside the seven-day window.
-            buckets[trace_day].append(_integer(trace.get("latency")))  # CHANGED: collect latency values.
-    return [  # CHANGED: serialize trend buckets in oldest-first order.
+def _latency_trend(traces: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    today = _today_utc()
+    buckets: dict[date, list[int]] = {today - timedelta(days=offset): [] for offset in range(6, -1, -1)}
+    for trace in traces:
+        trace_day = _trace_date(trace)
+        if trace_day in buckets:
+            buckets[trace_day].append(_integer(trace.get("latency")))
+    return [
         {
-            "date": day.isoformat(),  # CHANGED: frontend consumes stable YYYY-MM-DD labels.
-            "avg_latency_ms": int(sum(values) / len(values)) if values else 0,  # CHANGED: compute average latency per day.
-            "count": len(values),  # CHANGED: include trace count for tooltips.
+            "date": day.isoformat(),
+            "avg_latency_ms": int(sum(values) / len(values)) if values else 0,
+            "count": len(values),
         }
-        for day, values in buckets.items()  # CHANGED: preserve insertion order from oldest to newest.
+        for day, values in buckets.items()
     ]
 
 
-def _top_queries(today_traces: list[dict[str, Any]]) -> list[dict[str, Any]]:  # CHANGED: summarize repeated queries for faculty review.
-    counts: Counter[str] = Counter()  # CHANGED: count case-insensitive query forms.
-    display_text: dict[str, str] = {}  # CHANGED: keep first readable casing for each query.
-    for trace in today_traces:  # CHANGED: use today's traces only.
-        query = _trace_query(trace)  # CHANGED: extract query text from trace input.
-        if not query:  # CHANGED: skip empty trace inputs.
-            continue  # CHANGED: avoid blank top-query rows.
-        key = " ".join(query.lower().split())  # CHANGED: case-insensitive whitespace-normalized dedup.
-        counts[key] += 1  # CHANGED: increment deduped query count.
-        display_text.setdefault(key, query)  # CHANGED: preserve representative display text.
-    return [  # CHANGED: expose up to five most common queries.
-        {"query": display_text[key], "count": count}  # CHANGED: return dashboard-friendly objects.
-        for key, count in counts.most_common(5)  # CHANGED: sort by frequency descending.
+def _top_queries(today_traces: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    counts: Counter[str] = Counter()
+    display_text: dict[str, str] = {}
+    for trace in today_traces:
+        query = _trace_query(trace)
+        if not query:
+            continue
+        key = " ".join(query.lower().split())
+        counts[key] += 1
+        display_text.setdefault(key, query)
+    return [
+        {"query": display_text[key], "count": count}
+        for key, count in counts.most_common(5)
     ]
 
 
@@ -529,13 +529,13 @@ def _build_payload(raw_traces: list[Any], project_id: str) -> dict[str, Any]:
 
     today_traces = [trace for trace in traces if _is_today(trace.get("timestamp", ""))]
     total_today = len(today_traces)
-    errors_today = sum(1 for trace in today_traces if trace.get("status") == "error")  # CHANGED: compute today's errors for error-rate KPI.
+    errors_today = sum(1 for trace in today_traces if trace.get("status") == "error")
     avg_latency_ms = int(
         sum(trace.get("latency", 0) for trace in today_traces) / total_today
     ) if total_today else 0
-    role_breakdown = {"student": 0, "faculty": 0, "unknown": 0}  # CHANGED: initialize role buckets requested by frontend.
-    for trace in traces:  # CHANGED: count roles across the returned trace window.
-        role_breakdown[_normalized_role(trace.get("role") or (trace.get("metadata") or {}).get("role"))] += 1  # CHANGED: read metadata.role through cleaned role field.
+    role_breakdown = {"student": 0, "faculty": 0, "unknown": 0}
+    for trace in traces:
+        role_breakdown[_normalized_role(trace.get("role") or (trace.get("metadata") or {}).get("role"))] += 1
     zero_result_count = sum(1 for trace in today_traces if _has_zero_result_score(trace.get("scores", [])))
     total_tokens_today = sum(
         _integer((trace.get("usage") or {}).get("total_tokens", 0))
@@ -551,10 +551,10 @@ def _build_payload(raw_traces: list[Any], project_id: str) -> dict[str, Any]:
             tool_counts[tool_used] += 1
 
         reg_no = str(metadata.get("reg_no") or trace.get("user_id") or "unknown").strip() or "unknown"
-        user_role = _normalized_role(metadata.get("role") or trace.get("role"))  # CHANGED: attach role to top-user rows.
-        user_stats = users.setdefault(reg_no, {"role": user_role, "total_tokens": 0, "trace_count": 0, "latencies": []})  # CHANGED: store role alongside usage totals.
-        if user_stats.get("role") == "unknown" and user_role != "unknown":  # CHANGED: upgrade unknown role when a later trace has role metadata.
-            user_stats["role"] = user_role  # CHANGED: keep the most useful role value.
+        user_role = _normalized_role(metadata.get("role") or trace.get("role"))
+        user_stats = users.setdefault(reg_no, {"role": user_role, "total_tokens": 0, "trace_count": 0, "latencies": []})
+        if user_stats.get("role") == "unknown" and user_role != "unknown":
+            user_stats["role"] = user_role
         user_stats["total_tokens"] += _integer((trace.get("usage") or {}).get("total_tokens", 0))
         user_stats["trace_count"] += 1
         if trace.get("latency"):
@@ -565,12 +565,12 @@ def _build_payload(raw_traces: list[Any], project_id: str) -> dict[str, Any]:
         latencies = values["latencies"]
         top_users.append({
             "reg_no": reg_no,
-            "role": values.get("role", "unknown"),  # CHANGED: expose role column for Top Users table.
+            "role": values.get("role", "unknown"),
             "total_tokens": values["total_tokens"],
             "trace_count": values["trace_count"],
             "avg_latency_ms": int(sum(latencies) / len(latencies)) if latencies else 0,
         })
-    top_users.sort(key=lambda item: item["trace_count"], reverse=True)  # CHANGED: default backend ordering matches dashboard default.
+    top_users.sort(key=lambda item: item["trace_count"], reverse=True)
 
     return {
         "traces": traces,
@@ -579,13 +579,13 @@ def _build_payload(raw_traces: list[Any], project_id: str) -> dict[str, Any]:
             "avg_latency_ms": avg_latency_ms,
             "zero_result_count": zero_result_count,
             "total_tokens_today": total_tokens_today,
-            "error_rate_today": round(errors_today / total_today, 4) if total_today else 0.0,  # CHANGED: add requested today's error rate.
-            "active_users_today": len({str((trace.get("metadata") or {}).get("reg_no") or trace.get("user_id") or "").strip() for trace in today_traces if str((trace.get("metadata") or {}).get("reg_no") or trace.get("user_id") or "").strip()}),  # CHANGED: support active-users KPI.
+            "error_rate_today": round(errors_today / total_today, 4) if total_today else 0.0,
+            "active_users_today": len({str((trace.get("metadata") or {}).get("reg_no") or trace.get("user_id") or "").strip() for trace in today_traces if str((trace.get("metadata") or {}).get("reg_no") or trace.get("user_id") or "").strip()}),
         },
-        "latency_trend": _latency_trend(traces),  # CHANGED: add seven-day latency trend.
-        "role_breakdown": role_breakdown,  # CHANGED: add role distribution.
-        "error_rate_today": round(errors_today / total_today, 4) if total_today else 0.0,  # CHANGED: add top-level error rate for compatibility.
-        "top_queries": _top_queries(today_traces),  # CHANGED: add repeated query summary.
+        "latency_trend": _latency_trend(traces),
+        "role_breakdown": role_breakdown,
+        "error_rate_today": round(errors_today / total_today, 4) if total_today else 0.0,
+        "top_queries": _top_queries(today_traces),
         "tool_counts": dict(tool_counts),
         "top_users": top_users[:10],
         "project_id": project_id,
@@ -595,29 +595,29 @@ def _build_payload(raw_traces: list[Any], project_id: str) -> dict[str, Any]:
 
 @router.get("/stats")
 async def observability_stats(authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    global _stats_cache  # CHANGED: allow the refreshed stats payload to update module cache.
+    global _stats_cache
 
     started_at = time.perf_counter()
     await _require_observability_access(authorization)
 
-    now = time.monotonic()  # CHANGED: measure cache age without wall-clock jumps.
-    if _stats_cache is not None and now - _stats_cache[0] < _STATS_CACHE_TTL_SECONDS:  # CHANGED: reuse recent Langfuse stats payload.
-        cached_payload = dict(_stats_cache[1])  # CHANGED: avoid mutating the cached payload in place.
-        cached_payload["duration_ms"] = _duration_ms(started_at)  # CHANGED: keep route latency fresh for cached responses.
-        return cached_payload  # CHANGED: return cached stats without another Langfuse request.
+    now = time.monotonic()
+    if _stats_cache is not None and now - _stats_cache[0] < _STATS_CACHE_TTL_SECONDS:
+        cached_payload = dict(_stats_cache[1])
+        cached_payload["duration_ms"] = _duration_ms(started_at)
+        return cached_payload
 
-    traces_payload = await _fetch_langfuse_json("traces", {"limit": 100, "page": 1})  # CHANGED: await async Langfuse fetch directly.
+    traces_payload = await _fetch_langfuse_json("traces", {"limit": 100, "page": 1})
     raw_traces = _extract_items(traces_payload, "traces")
     project_id = next(
         (_project_id_from_trace(trace) for trace in raw_traces if isinstance(trace, dict) and _project_id_from_trace(trace)),
         "",
     )
     if not project_id:
-        project_id = await _project_id_from_projects()  # CHANGED: await async project lookup directly.
+        project_id = await _project_id_from_projects()
 
     payload = _build_payload(raw_traces, project_id)
     payload["duration_ms"] = _duration_ms(started_at)
-    _stats_cache = (time.monotonic(), dict(payload))  # CHANGED: cache enriched stats after successful fetch.
+    _stats_cache = (time.monotonic(), dict(payload))
     return payload
 
 
@@ -629,14 +629,14 @@ async def observability_trace_detail(
     await _require_observability_access(authorization)
 
     trace_payload, observations_payload = await asyncio.gather(
-        _fetch_langfuse_json(f"traces/{trace_id}"),  # CHANGED: await async trace detail fetch directly.
-        _fetch_langfuse_json("observations", {"traceId": trace_id, "limit": 50}),  # CHANGED: await async observation fetch directly.
+        _fetch_langfuse_json(f"traces/{trace_id}"),
+        _fetch_langfuse_json("observations", {"traceId": trace_id, "limit": 50}),
     )
 
     trace = _payload_record(trace_payload, "trace")
     observations = _extract_items(observations_payload, "observations")
     try:
-        scores_data = await _fetch_langfuse_json("scores", {"traceId": trace_id, "limit": 50})  # CHANGED: await async score fetch directly with params.
+        scores_data = await _fetch_langfuse_json("scores", {"traceId": trace_id, "limit": 50})
     except Exception as exc:
         logger.debug("Langfuse trace scores fetch failed: %s", exc, exc_info=True)
         scores_data = {}
@@ -652,7 +652,7 @@ async def observability_trace_detail(
     ]
     project_id = _project_id_from_trace(trace)
     if not project_id:
-        project_id = await _project_id_from_projects()  # CHANGED: await async project lookup directly.
+        project_id = await _project_id_from_projects()
 
     metadata = _metadata(trace)
     clean_trace = {
@@ -663,9 +663,9 @@ async def observability_trace_detail(
         "latency": _latency_ms(trace),
         "status": _status(trace, metadata),
         "metadata": metadata,
-        "role": metadata.get("role", "unknown"),  # CHANGED: expose metadata role in trace detail.
-        "model": str(metadata.get("model") or ""),  # CHANGED: expose model in trace detail.
-        "usage": {"total_tokens": _trace_total_tokens(trace)},  # CHANGED: expose tokens for detail overview.
+        "role": metadata.get("role", "unknown"),
+        "model": str(metadata.get("model") or ""),
+        "usage": {"total_tokens": _trace_total_tokens(trace)},
         "scores": cleaned_scores,
         "trace_url": _trace_url(str(trace.get("id") or trace_id), project_id),
     }
@@ -708,38 +708,38 @@ async def observability_audit(authorization: str | None = Header(default=None)) 
     return {"audit": audit}
 
 
-@router.get("/export")  # CHANGED: add CSV export endpoint for observability traces.
-async def observability_export(authorization: str | None = Header(default=None)) -> StreamingResponse:  # CHANGED: stream trace CSV to faculty/admin users.
-    await _require_observability_access(authorization)  # CHANGED: preserve existing observability authorization boundary.
+@router.get("/export")
+async def observability_export(authorization: str | None = Header(default=None)) -> StreamingResponse:
+    await _require_observability_access(authorization)
 
-    traces_payload = await _fetch_langfuse_json("traces", {"limit": 100, "page": 1})  # CHANGED: fetch the same latest 100 traces asynchronously.
-    raw_traces = _extract_items(traces_payload, "traces")  # CHANGED: normalize Langfuse list payload.
-    project_id = next(  # CHANGED: reuse existing project-id discovery from trace payloads.
-        (_project_id_from_trace(trace) for trace in raw_traces if isinstance(trace, dict) and _project_id_from_trace(trace)),  # CHANGED: find first trace project id.
-        "",  # CHANGED: fall back to empty project id.
+    traces_payload = await _fetch_langfuse_json("traces", {"limit": 100, "page": 1})
+    raw_traces = _extract_items(traces_payload, "traces")
+    project_id = next(
+        (_project_id_from_trace(trace) for trace in raw_traces if isinstance(trace, dict) and _project_id_from_trace(trace)),
+        "",
     )
-    traces = [  # CHANGED: clean rows before exporting.
-        _clean_trace(trace, project_id)  # CHANGED: reuse dashboard trace normalization.
-        for trace in raw_traces  # CHANGED: iterate returned Langfuse traces.
-        if isinstance(trace, dict) and trace.get("id")  # CHANGED: skip malformed rows.
+    traces = [
+        _clean_trace(trace, project_id)
+        for trace in raw_traces
+        if isinstance(trace, dict) and trace.get("id")
     ]
 
-    buffer = io.StringIO()  # CHANGED: build CSV in memory for StreamingResponse.
-    fieldnames = ["id", "timestamp", "role", "query", "tool_used", "latency_ms", "tokens", "status"]  # CHANGED: requested CSV columns.
-    writer = csv.DictWriter(buffer, fieldnames=fieldnames)  # CHANGED: use csv module for safe escaping.
-    writer.writeheader()  # CHANGED: include CSV header row.
-    for trace in traces:  # CHANGED: export each cleaned trace row.
-        metadata = trace.get("metadata") or {}  # CHANGED: read tool metadata from cleaned trace.
-        writer.writerow({  # CHANGED: serialize requested fields.
-            "id": trace.get("id", ""),  # CHANGED: trace id column.
-            "timestamp": trace.get("timestamp", ""),  # CHANGED: timestamp column.
-            "role": trace.get("role") or metadata.get("role") or "unknown",  # CHANGED: role column.
-            "query": _trace_query(trace),  # CHANGED: query column.
-            "tool_used": metadata.get("tool_used", ""),  # CHANGED: tool column.
-            "latency_ms": trace.get("latency", 0),  # CHANGED: latency column.
-            "tokens": _integer((trace.get("usage") or {}).get("total_tokens", 0)),  # CHANGED: token column.
-            "status": trace.get("status", ""),  # CHANGED: status column.
+    buffer = io.StringIO()
+    fieldnames = ["id", "timestamp", "role", "query", "tool_used", "latency_ms", "tokens", "status"]
+    writer = csv.DictWriter(buffer, fieldnames=fieldnames)
+    writer.writeheader()
+    for trace in traces:
+        metadata = trace.get("metadata") or {}
+        writer.writerow({
+            "id": trace.get("id", ""),
+            "timestamp": trace.get("timestamp", ""),
+            "role": trace.get("role") or metadata.get("role") or "unknown",
+            "query": _trace_query(trace),
+            "tool_used": metadata.get("tool_used", ""),
+            "latency_ms": trace.get("latency", 0),
+            "tokens": _integer((trace.get("usage") or {}).get("total_tokens", 0)),
+            "status": trace.get("status", ""),
         })
 
-    headers = {"Content-Disposition": 'attachment; filename="traces.csv"'}  # CHANGED: prompt browser download with required filename.
-    return StreamingResponse(iter([buffer.getvalue()]), media_type="text/csv", headers=headers)  # CHANGED: stream CSV response.
+    headers = {"Content-Disposition": 'attachment; filename="traces.csv"'}
+    return StreamingResponse(iter([buffer.getvalue()]), media_type="text/csv", headers=headers)

@@ -1,6 +1,6 @@
-import asyncio  # FIXED: offload reranker prediction from the event loop.
+import asyncio
 import logging
-import math  # FIXED: convert Chroma L2 distance with exponential decay.
+import math
 import re
 import time
 from typing import Any
@@ -34,7 +34,7 @@ except Exception as exc:
     _reranker = None
 
 
-async def _rerank(query: str, docs: list[dict]) -> list[dict]:  # FIXED: make reranking awaitable.
+async def _rerank(query: str, docs: list[dict]) -> list[dict]:
     if len(docs) <= 1 or _reranker is None:
         return docs
     try:
@@ -99,10 +99,10 @@ def _query_terms(query: str) -> set[str]:
 def _similarity_from_distance(distance: float | None) -> float | None:
     if distance is None:
         return None
-    return round(math.exp(-float(distance)), 4)  # FIXED: Chroma returns L2 distance, so use exp(-distance).
+    return round(math.exp(-float(distance)), 4)
 
 
-async def retrieve_documents(query: str, k: int = 3, role: str = "student", trace=None) -> list[dict[str, Any]]:  # FIXED: allow async callers to await reranking safely.
+async def retrieve_documents(query: str, k: int = 3, role: str = "student", trace=None) -> list[dict[str, Any]]:
     trace = trace if trace is not None else get_current_trace()
     logger.debug("RAG retrieve trace: %s", type(trace).__name__ if trace is not None else "None")
     start = time.time()
@@ -159,38 +159,38 @@ async def retrieve_documents(query: str, k: int = 3, role: str = "student", trac
         _record_retrieval(docs, len(docs) if original_count is None else original_count)
         return docs
 
-    def _load_candidates() -> tuple[list[dict[str, Any]], int]:  # FIXED: isolate blocking vector I/O for thread offload.
-        if not settings.chroma_dir.exists():  # FIXED: keep filesystem checks off the event loop path.
-            return [], 0  # FIXED: preserve empty-result behavior.
+    def _load_candidates() -> tuple[list[dict[str, Any]], int]:
+        if not settings.chroma_dir.exists():
+            return [], 0
 
-        client = get_chroma_client()  # FIXED: Chroma client access can block during first initialization.
-        if client is None:  # FIXED: preserve optional Chroma behavior.
-            return [], 0  # FIXED: preserve empty-result behavior.
+        client = get_chroma_client()
+        if client is None:
+            return [], 0
         try:
-            collection = client.get_collection(name=COLLECTION_NAME)  # FIXED: collection lookup runs in the worker thread.
+            collection = client.get_collection(name=COLLECTION_NAME)
         except Exception:
-            return [], 0  # FIXED: preserve empty-result behavior when the collection is absent.
+            return [], 0
 
-        if collection.count() == 0:  # FIXED: collection count may touch Chroma storage.
-            return [], 0  # FIXED: preserve empty-result behavior.
+        if collection.count() == 0:
+            return [], 0
 
-        embeddings = get_embeddings()  # FIXED: cached embedding access and lazy construction can block.
-        query_embedding = embeddings.embed_query(query)  # FIXED: embedding generation is blocking work.
-        result = collection.query(  # FIXED: vector query runs outside the event loop.
+        embeddings = get_embeddings()
+        query_embedding = embeddings.embed_query(query)
+        result = collection.query(
             query_embeddings=[query_embedding],
             n_results=k,
             include=["documents", "metadatas", "distances"],
         )
 
-        documents = result.get("documents", [[]])[0]  # FIXED: build candidates in the worker thread.
-        metadatas = result.get("metadatas", [[]])[0]  # FIXED: build candidates in the worker thread.
-        distances = result.get("distances", [[]])[0]  # FIXED: build candidates in the worker thread.
+        documents = result.get("documents", [[]])[0]
+        metadatas = result.get("metadatas", [[]])[0]
+        distances = result.get("distances", [[]])[0]
 
-        query_terms = _query_terms(query)  # FIXED: keep candidate filtering with vector retrieval.
-        candidate_docs: list[dict[str, Any]] = []  # FIXED: return filtered candidates before reranking.
+        query_terms = _query_terms(query)
+        candidate_docs: list[dict[str, Any]] = []
 
-        normalized_role = str(role or "student").strip().lower()  # FIXED: enforce visibility while building candidates.
-        for text, metadata, distance in zip(documents, metadatas, distances):  # FIXED: filter Chroma results in the worker thread.
+        normalized_role = str(role or "student").strip().lower()
+        for text, metadata, distance in zip(documents, metadatas, distances):
             text = str(text or "").strip()
             if not text:
                 continue
@@ -208,7 +208,7 @@ async def retrieve_documents(query: str, k: int = 3, role: str = "student", trac
             if similarity is not None and similarity < min_similarity:
                 continue
 
-            candidate_docs.append(  # FIXED: collect candidates before async reranking.
+            candidate_docs.append(
                 {
                     "text": text,
                     "score": _similarity_from_distance(distance),
@@ -222,8 +222,8 @@ async def retrieve_documents(query: str, k: int = 3, role: str = "student", trac
                 }
             )
 
-        return candidate_docs, len(candidate_docs)  # FIXED: keep original pre-rerank count for observability.
+        return candidate_docs, len(candidate_docs)
 
-    docs, original_count = await asyncio.to_thread(_load_candidates)  # FIXED: offload blocking retrieval from async callers.
-    docs = await _rerank(query, docs)  # FIXED: await async reranking.
+    docs, original_count = await asyncio.to_thread(_load_candidates)
+    docs = await _rerank(query, docs)
     return _finish(docs, original_count)

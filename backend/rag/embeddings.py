@@ -1,9 +1,9 @@
-import functools  # FIXED: cache the embedding model singleton per process.
+import functools
 
 from backend.core.config import settings
 
 
-@functools.lru_cache(maxsize=1)  # FIXED: construct embeddings only once per process.
+@functools.lru_cache(maxsize=1)
 def get_embeddings():
     if settings.openai_api_key:
         import httpx

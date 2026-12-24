@@ -4,12 +4,13 @@ service cloud.firestore {
     
     // User profile access
     match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow write: if false; // Holds the user's role; only the Admin SDK may change it
     }
     
-    // Student data access (read-only for students, write for admin/staff if needed)
+    // Student data access (backend only)
     match /students/{reg_no} {
-      allow read: if false; // All academic data queries must go through the secure backend API
+      allow read, write: if false; // All academic data queries must go through the secure backend API
     }
     
     // Strict Chat Session Isolation
@@ -21,7 +22,7 @@ service cloud.firestore {
       }
     }
     
-    // Global chat logs (Write-only for users, possibly)
+    // Global chat logs (create-only for signed-in users)
     match /chat_logs/{logId} {
       allow create: if request.auth != null;
       allow read: if false; // Only accessible via backend Admin SDK

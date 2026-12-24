@@ -16,7 +16,7 @@ from backend.api.me import router as me_router
 from backend.api.upload import router as upload_router
 from backend.api.admin import router as admin_router
 from backend.api.observability import router as observability_router
-from backend.api.resume import router as resume_router  # RESUME-ADDED
+from backend.api.resume import router as resume_router
 from backend.api.alexa import router as alexa_router
 from backend.auth.firebase_auth import verify_firebase_token
 
@@ -224,7 +224,7 @@ app.include_router(me_router)
 app.include_router(upload_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
 app.include_router(observability_router)
-app.include_router(resume_router)  # RESUME-ADDED
+app.include_router(resume_router)
 app.include_router(alexa_router)
 
 app.mount("/frontend", StaticFiles(directory=str(FRONTEND_DIR)), name="frontend")

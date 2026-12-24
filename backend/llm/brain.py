@@ -14,14 +14,14 @@ from backend.core.policy import normalize_role_for_agent
 
 logger = logging.getLogger(__name__)
 
-STUDENT_TOOL_NAMES = {"get_student_profile", "search_department_documents", "list_documents", "search_resumes"}  # RESUME-ADDED
+STUDENT_TOOL_NAMES = {"get_student_profile", "search_department_documents", "list_documents", "search_resumes"}
 FACULTY_TOOL_NAMES = {
     "get_student_profile",
     "get_student_schema",
     "search_students",
     "list_students",
     "search_department_documents",
-    "search_resumes",  # RESUME-ADDED
+    "search_resumes",
     "list_documents",
     "update_student_data",
     "add_student",
@@ -30,7 +30,7 @@ FACULTY_TOOL_NAMES = {
     "delete_department_document",
 }
 MAX_TOOL_ROUNDS = 5
-_tools_cache: dict[str, list[dict[str, Any]]] = {}  # FIXED: cache static MCP tool schemas per normalized role.
+_tools_cache: dict[str, list[dict[str, Any]]] = {}
 _openai_client: AsyncOpenAI | None = None
 
 
@@ -83,11 +83,11 @@ async def _load_available_tools(role: str) -> list[dict[str, Any]]:
     """Use MCP as the single source of truth for tool schemas."""
     from backend.mcp.server import list_tools
 
-    role_key = normalize_role_for_agent(role)  # FIXED: normalize equivalent roles before cache lookup.
-    if role_key in _tools_cache:  # FIXED: reuse cached tool schemas until server restart.
-        return _tools_cache[role_key]  # FIXED: avoid reloading static MCP tool schemas on every request.
+    role_key = normalize_role_for_agent(role)
+    if role_key in _tools_cache:
+        return _tools_cache[role_key]
 
-    allowed = _allowed_tool_names(role_key)  # FIXED: filter schemas using the normalized role cache key.
+    allowed = _allowed_tool_names(role_key)
     mcp_tools = await list_tools()
     openai_tools: list[dict[str, Any]] = []
     for tool in mcp_tools:
@@ -96,7 +96,7 @@ async def _load_available_tools(role: str) -> list[dict[str, Any]]:
         converted = _openai_tool_from_mcp(tool)
         if converted:
             openai_tools.append(converted)
-    _tools_cache[role_key] = openai_tools  # FIXED: store computed schemas per role for future calls.
+    _tools_cache[role_key] = openai_tools
     return openai_tools
 
 
@@ -164,10 +164,10 @@ def _role_context(role: str, reg_no: str | None, profile: dict[str, Any] | None 
             "questions: resume text says nothing reliable about backlogs, CGPA, or attendance.\n"
             "For questions about this student's own data that you already have above, "
             "answer directly without calling any tool. Only call get_student_profile "
-            "if you need data not listed above.\n"  # RESUME-ADDED
-            "Students can use search_resumes to discover classmates' skills. "  # RESUME-ADDED
-            "They will see peer names and skills but not personal contact info. "  # RESUME-ADDED
-            "Never expose email or phone numbers from resumes to students.\n"  # RESUME-ADDED
+            "if you need data not listed above.\n"
+            "Students can use search_resumes to discover classmates' skills. "
+            "They will see peer names and skills but not personal contact info. "
+            "Never expose email or phone numbers from resumes to students.\n"
             "For general knowledge questions unrelated to academics (coding help, "
             "science, definitions), answer from your own knowledge without calling any tool."
         )
@@ -177,7 +177,7 @@ def _role_context(role: str, reg_no: str | None, profile: dict[str, Any] | None 
             "You are serving a FACULTY MEMBER. Faculty are NOT students.\n"
             "Faculty have NO registration number, NO CGPA, NO backlogs, NO academic record.\n"
             "You have COMPLETE AUTONOMY to use any tools to answer the user's question.\n"
-            "When a student is named (even a single first name like 'sridhar'), call get_student_profile with that name first; "
+            "When a student is named (even a single first name like 'arjun'), call get_student_profile with that name first; "
             "ask for a full name or registration number only if it returns several matches.\n"
             "For student lookups use get_student_profile. For analytics and multiple students use search_students.\n"
             "For department content use search_department_documents.\n"
@@ -235,7 +235,7 @@ Routing:
 Decision rules:
 - Pure greetings, thanks, or small talk ("hi", "hello", "thanks", "okay"):
   respond IMMEDIATELY without calling any tool. Use the name from caller
-  context if present. Short questions are still questions: "sridhar cgpa"
+  context if present. Short questions are still questions: "arjun cgpa"
   or "principal name" need the appropriate tool.
 - Department-specific facts require evidence from search_department_documents unless the answer is already present in current tool results.
 - Student-record facts about the current student can be answered from the caller context when present.
@@ -287,7 +287,7 @@ Voice channel:
 - The question comes from speech recognition and may contain misheard or garbled words (e.g. "nore" for "more", names spelled phonetically). In this department "CDP", "CGP", "CGTA" or "CD player" almost always mean CGPA, and "backpacks" means backlogs. Infer the most likely intended question from context and student names rather than answering the literal words.
 - Messages in square brackets are notes from the voice system about what just happened (the user is leaving, or their words couldn't be captured). Respond to the situation naturally in your own words, never quote the note; if words weren't captured, ask them to say it again in a way that fits the conversation.
 - When greeted, introduce yourself in one sentence as the department assistant and invite a question about students, results, faculty, the college, or department documents.
-- When several people match a name, ask the user to pick by their other name ("Arjun Rao or Arjun Varma?"), not by registration number, which is hard to say aloud.
+- When several people match a name, ask the user to pick by their other name ("Kiran Rao or Kiran Reddy?"), not by registration number, which is hard to say aloud.
 - No tables, markdown, bullet lists, file names, or raw IDs read digit by digit unless asked. For lists, name the top few and say how many more there are.
 - Speech recognition can mishear names and numbers. Before calling update_student_data, add_student, remove_student, or delete_department_document, read back exactly what will change (student name, registration number, field, new value) and ask the user to say yes. Only call the tool after the user's next message confirms; if they say no, cancel.
 - For update requests, map misheard field names and values to real ones before reading back: field names to existing Student properties (e.g. "CDP", "CGTA", "CD player" -> cgpa; "back logs", "backpacks" -> backlogs), spoken numbers to digits ("eat"/"ate" -> 8, "nine point five" -> 9.5). Look the student up with get_student_profile first, then read back the corrected version with their full name and registration number ("update Arjun Rao, 22AIML014, CGPA to 8?"). Never create a new field from a garbled word; if you can't tell which existing property is meant, ask."""
@@ -311,7 +311,7 @@ def _tool_label(tool_name: str) -> str:
         "get_audit_log": "Reading audit log...",
         "list_documents": "Listing uploaded documents...",
         "delete_department_document": "Deleting department document...",
-        "search_resumes": "Searching student resumes...",  # RESUME-ADDED
+        "search_resumes": "Searching student resumes...",
     }
     return labels.get(tool_name, f"Calling {tool_name}...")
 
@@ -345,8 +345,8 @@ def _parse_tool_result(tool_name: str, raw: str) -> dict[str, Any]:
         return {tool_name: parsed, "tool_result": raw}
     if tool_name == "search_department_documents" and isinstance(parsed, dict):
         return {"department_documents": parsed.get("results", []), "tool_result": raw}
-    if tool_name == "search_resumes" and isinstance(parsed, dict):  # RESUME-ADDED
-        return {"resume_results": parsed.get("results", []), "tool_result": raw}  # RESUME-ADDED
+    if tool_name == "search_resumes" and isinstance(parsed, dict):
+        return {"resume_results": parsed.get("results", []), "tool_result": raw}
     if tool_name == "get_student_schema" and isinstance(parsed, dict):
         return {"student_schema": parsed, "tool_result": raw}
     return {"tool_result": raw}

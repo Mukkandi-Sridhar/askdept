@@ -14,7 +14,7 @@ CHUNK_OVERLAP = 200
 LEGACY_DOC_ERROR_MESSAGE = "Legacy .doc format not supported. Please convert to .docx before uploading."
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
-_INDEX_COLLECTION: Any | None = None  # FIXED: cache the Chroma collection used during ingestion.
+_INDEX_COLLECTION: Any | None = None
 
 
 def _normalize_text(text: str) -> str:
@@ -27,35 +27,35 @@ def _chunk_text(text: str) -> list[str]:
         return []
 
     chunks: list[str] = []
-    words = text.split()  # FIXED: chunk by words so boundaries never split a token.
-    current_words: list[str] = []  # FIXED: keep the pending chunk as whole words.
-    current_length = 0  # FIXED: track rendered chunk length including spaces.
+    words = text.split()
+    current_words: list[str] = []
+    current_length = 0
 
-    for word in words:  # FIXED: build chunks from complete words only.
-        separator_length = 1 if current_words else 0  # FIXED: account for spaces between words.
-        next_length = current_length + separator_length + len(word)  # FIXED: measure before appending.
-        if current_words and next_length > CHUNK_SIZE:  # FIXED: split at the previous word boundary.
-            chunks.append(" ".join(current_words))  # FIXED: emit a chunk made only of whole words.
-            overlap_words: list[str] = []  # FIXED: rebuild overlap from whole trailing words.
-            overlap_length = 0  # FIXED: track overlap length without slicing words.
-            for overlap_word in reversed(current_words):  # FIXED: collect trailing words for overlap.
-                overlap_separator = 1 if overlap_words else 0  # FIXED: include spaces in overlap length.
-                candidate_length = overlap_length + overlap_separator + len(overlap_word)  # FIXED: measure whole-word overlap.
-                if overlap_words and candidate_length > CHUNK_OVERLAP:  # FIXED: keep overlap under the configured size.
-                    break  # FIXED: stop before exceeding the overlap budget.
-                if not overlap_words and len(overlap_word) > CHUNK_OVERLAP:  # FIXED: avoid repeating a giant word forever.
-                    break  # FIXED: skip overlap when the trailing word alone is too large.
-                overlap_words.insert(0, overlap_word)  # FIXED: preserve original word order in overlap.
-                overlap_length = candidate_length  # FIXED: update overlap length after accepting a word.
-            current_words = overlap_words  # FIXED: start the next chunk at a word boundary.
-            current_length = len(" ".join(current_words))  # FIXED: recompute rendered length after overlap.
-            separator_length = 1 if current_words else 0  # FIXED: recalculate space before adding the current word.
-            next_length = current_length + separator_length + len(word)  # FIXED: recalculate with overlap included.
-        current_words.append(word)  # FIXED: append a complete word only.
-        current_length = next_length  # FIXED: maintain accurate rendered length.
+    for word in words:
+        separator_length = 1 if current_words else 0
+        next_length = current_length + separator_length + len(word)
+        if current_words and next_length > CHUNK_SIZE:
+            chunks.append(" ".join(current_words))
+            overlap_words: list[str] = []
+            overlap_length = 0
+            for overlap_word in reversed(current_words):
+                overlap_separator = 1 if overlap_words else 0
+                candidate_length = overlap_length + overlap_separator + len(overlap_word)
+                if overlap_words and candidate_length > CHUNK_OVERLAP:
+                    break
+                if not overlap_words and len(overlap_word) > CHUNK_OVERLAP:
+                    break
+                overlap_words.insert(0, overlap_word)
+                overlap_length = candidate_length
+            current_words = overlap_words
+            current_length = len(" ".join(current_words))
+            separator_length = 1 if current_words else 0
+            next_length = current_length + separator_length + len(word)
+        current_words.append(word)
+        current_length = next_length
 
-    if current_words:  # FIXED: emit the final whole-word chunk.
-        chunks.append(" ".join(current_words))  # FIXED: final chunk preserves word boundaries.
+    if current_words:
+        chunks.append(" ".join(current_words))
     return chunks
 
 
@@ -192,9 +192,9 @@ def _extract_image(path: Path) -> tuple[list[dict[str, Any]], int | None]:
         import pytesseract
         from PIL import Image as PILImage
 
-        tesseract_path = os.getenv("TESSERACT_CMD")  # FIXED: allow deployments to configure Tesseract via env var.
-        if tesseract_path:  # FIXED: leave pytesseract PATH discovery untouched when unset.
-            pytesseract.pytesseract.tesseract_cmd = tesseract_path  # FIXED: use explicit Tesseract command only when provided.
+        tesseract_path = os.getenv("TESSERACT_CMD")
+        if tesseract_path:
+            pytesseract.pytesseract.tesseract_cmd = tesseract_path
 
         img = PILImage.open(str(path))
         if img.mode not in ('RGB', 'L'):
@@ -227,8 +227,8 @@ def _extract_image(path: Path) -> tuple[list[dict[str, Any]], int | None]:
 
 
 def _extract_unsupported(path: Path) -> tuple[list[dict[str, Any]], int | None]:
-    logger.warning("Unsupported document format %s; using filename as content", path.suffix.lower())  # FIXED: remove unreachable defensive wrapper around logging.
-    return _fallback_sections(path), None  # FIXED: return the standard fallback directly.
+    logger.warning("Unsupported document format %s; using filename as content", path.suffix.lower())
+    return _fallback_sections(path), None
 
 
 def _index_sections(
@@ -237,7 +237,7 @@ def _index_sections(
     visibility: str,
     pages: int | None,
 ) -> dict[str, Any]:
-    global _INDEX_COLLECTION  # FIXED: reuse the ingestion collection after first lookup.
+    global _INDEX_COLLECTION
     settings.chroma_dir.mkdir(parents=True, exist_ok=True)
     normalized_visibility = _normalize_visibility(visibility)
     embeddings = get_embeddings()
@@ -254,7 +254,7 @@ def _index_sections(
         page = section.get("page", 0)
         chunks = _chunk_text(section_text) or [path.name]
         for chunk_index, chunk in enumerate(chunks):
-            doc_id = f"{path.stem}-{path.suffix.lstrip('.')}-s{section_index + 1}-c{chunk_index + 1}"  # FIXED: include extension to avoid same-stem document ID collisions.
+            doc_id = f"{path.stem}-{path.suffix.lstrip('.')}-s{section_index + 1}-c{chunk_index + 1}"
             ids.append(doc_id)
             documents.append(chunk)
             metadatas.append(
@@ -267,10 +267,10 @@ def _index_sections(
             )
 
     vectors = embeddings.embed_documents(documents)
-    if _INDEX_COLLECTION is None:  # FIXED: avoid repeated get_or_create_collection calls during ingest.
-        client = get_chroma_client(required=True)  # FIXED: create the Chroma client only when the cached collection is missing.
-        _INDEX_COLLECTION = client.get_or_create_collection(name=COLLECTION_NAME)  # FIXED: cache the collection object for future ingests.
-    collection = _INDEX_COLLECTION  # FIXED: use the cached Chroma collection.
+    if _INDEX_COLLECTION is None:
+        client = get_chroma_client(required=True)
+        _INDEX_COLLECTION = client.get_or_create_collection(name=COLLECTION_NAME)
+    collection = _INDEX_COLLECTION
 
     try:
         collection.delete(where={"source": path.name})

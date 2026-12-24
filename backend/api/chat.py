@@ -20,7 +20,7 @@ import json
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from cachetools import TTLCache  # FAST-PATH: use a bounded TTL cache for auth context.
+from cachetools import TTLCache
 
 from backend.auth.firebase_auth import dev_profile_from_auth_user, verify_firebase_token
 from backend.core.config import settings
@@ -33,7 +33,7 @@ from backend.core.policy import is_supported_role, normalize_role
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-_AUTH_CONTEXT_CACHE: TTLCache = TTLCache(maxsize=1024, ttl=1800)  # FAST-PATH: bound auth context cache and let it expire automatically.
+_AUTH_CONTEXT_CACHE: TTLCache = TTLCache(maxsize=1024, ttl=1800)
 
 
 # ---------------------------------------------------------------------------
@@ -64,15 +64,15 @@ def _auth_cache_key(authorization: str | None) -> str | None:
     return hashlib.sha256(authorization.encode("utf-8")).hexdigest()
 
 def _get_cached_auth_context(authorization: str | None) -> tuple[Any, dict[str, Any]] | None:
-    key = _auth_cache_key(authorization)  # FAST-PATH: hash the bearer token without touching external services.
-    if not key:  # FAST-PATH: unauthenticated requests cannot use the cache.
-        return None  # FAST-PATH: keep the existing no-cache behavior.
-    return _AUTH_CONTEXT_CACHE.get(key)  # FAST-PATH: TTLCache returns (auth_user, profile) directly or None.
+    key = _auth_cache_key(authorization)
+    if not key:
+        return None
+    return _AUTH_CONTEXT_CACHE.get(key)
 
 def _set_cached_auth_context(authorization: str | None, auth_user: Any, profile: dict[str, Any]) -> None:
-    key = _auth_cache_key(authorization)  # FAST-PATH: reuse the same stable token hash as the cache key.
-    if key:  # FAST-PATH: only cache authenticated requests.
-        _AUTH_CONTEXT_CACHE[key] = (auth_user, dict(profile))  # FAST-PATH: TTLCache handles expiry and eviction.
+    key = _auth_cache_key(authorization)
+    if key:
+        _AUTH_CONTEXT_CACHE[key] = (auth_user, dict(profile))
 
 def _duration_ms(started_at: float) -> int:
     return int((time.perf_counter() - started_at) * 1000)
@@ -325,24 +325,24 @@ async def chat(
             return
 
         try:
-            checking_step_started = False  # FAST-PATH: only emit session-check UI when the slow profile lookup runs.
+            checking_step_started = False
             cached_context = _get_cached_auth_context(authorization)
             if cached_context:
                 auth_user, profile = cached_context
                 uid = auth_user.uid
             else:
-                auth_user = verify_firebase_token(authorization)  # FAST-PATH: verify Firebase token before choosing profile source.
-                uid = auth_user.uid  # FAST-PATH: uid is always available after token verification.
-                profile = dev_profile_from_auth_user(auth_user)  # FAST-PATH: dev-mode profiles never need Firestore.
-                if profile is None:  # FAST-PATH: production users can often be resolved from Firebase custom claims.
-                    role_hint = str(auth_user.role_hint or "").strip().lower()  # FAST-PATH: normalize role claim once.
-                    if role_hint == "student" and auth_user.reg_no_hint:  # FAST-PATH: student claims are enough to build the profile.
-                        profile = {  # FAST-PATH: avoid Firestore when custom claims are complete.
-                            "uid": auth_user.uid,  # FAST-PATH: carry uid from the verified token.
-                            "role": "student",  # FAST-PATH: trust the student role claim.
-                            "reg_no": auth_user.reg_no_hint,  # FAST-PATH: trust the registration-number claim.
-                            "email": auth_user.email,  # FAST-PATH: keep email available for downstream context.
-                        }  # FAST-PATH: complete claim-backed student profile.
+                auth_user = verify_firebase_token(authorization)
+                uid = auth_user.uid
+                profile = dev_profile_from_auth_user(auth_user)
+                if profile is None:
+                    role_hint = str(auth_user.role_hint or "").strip().lower()
+                    if role_hint == "student" and auth_user.reg_no_hint:
+                        profile = {
+                            "uid": auth_user.uid,
+                            "role": "student",
+                            "reg_no": auth_user.reg_no_hint,
+                            "email": auth_user.email,
+                        }
                         # Enrich with Neo4j name/academic data so the agent never
                         # calls get_student_profile just to greet or answer simple
                         # questions the profile already covers.
@@ -363,30 +363,30 @@ async def chat(
                             logger.error(f"Enrichment failure: {e}")
                             traceback.print_exc()
                             pass  # enrichment failure is non-fatal
-                    elif role_hint in {"faculty", "hod"} and auth_user.faculty_id_hint:  # FAST-PATH: faculty/HOD claims are enough to build the profile.
-                        profile = {  # FAST-PATH: avoid Firestore when custom claims are complete.
-                            "uid": auth_user.uid,  # FAST-PATH: carry uid from the verified token.
-                            "role": role_hint,  # FAST-PATH: trust the faculty/HOD role claim.
-                            "faculty_id": auth_user.faculty_id_hint,  # FAST-PATH: trust the faculty identifier claim.
-                            "email": auth_user.email,  # FAST-PATH: keep email available for downstream context.
-                        }  # FAST-PATH: complete claim-backed faculty/HOD profile.
-                    else:  # FAST-PATH: only incomplete claims fall back to Firestore.
-                        checking_step_started = True  # FAST-PATH: visible session-check UI is reserved for the slow path.
-                        yield _sse({"type": "step", "status": "start", "label": "Checking your session"})  # FAST-PATH: emit only before Firestore fallback.
-                        try:  # FAST-PATH: isolate timeout handling to the slow Firestore lookup.
-                            profile = await asyncio.wait_for(  # FAST-PATH: bound the slow profile lookup.
-                                asyncio.to_thread(db_client.get_user_profile, auth_user),  # FAST-PATH: run Firestore lookup off the event loop.
-                                timeout=settings.student_tool_timeout_seconds,  # FAST-PATH: preserve configured timeout.
-                            )  # FAST-PATH: profile comes from Firestore only when claims are incomplete.
-                        except asyncio.TimeoutError:  # FAST-PATH: report timeout only for the slow path.
-                            yield _sse({"type": "step", "status": "done", "label": "Checking your session", "detail": "profile lookup timed out"})  # FAST-PATH: close the slow-path UI step.
-                            yield _sse(await emit_answer(text="Profile lookup timed out. Please try again.", status="error", error="profile_timeout"))  # FAST-PATH: return the requested timeout response.
-                            yield _sse({"type": "done"})  # FAST-PATH: finish the stream after timeout.
-                            return  # FAST-PATH: stop processing after slow profile lookup timeout.
+                    elif role_hint in {"faculty", "hod"} and auth_user.faculty_id_hint:
+                        profile = {
+                            "uid": auth_user.uid,
+                            "role": role_hint,
+                            "faculty_id": auth_user.faculty_id_hint,
+                            "email": auth_user.email,
+                        }
+                    else:
+                        checking_step_started = True
+                        yield _sse({"type": "step", "status": "start", "label": "Checking your session"})
+                        try:
+                            profile = await asyncio.wait_for(
+                                asyncio.to_thread(db_client.get_user_profile, auth_user),
+                                timeout=settings.student_tool_timeout_seconds,
+                            )
+                        except asyncio.TimeoutError:
+                            yield _sse({"type": "step", "status": "done", "label": "Checking your session", "detail": "profile lookup timed out"})
+                            yield _sse(await emit_answer(text="Profile lookup timed out. Please try again.", status="error", error="profile_timeout"))
+                            yield _sse({"type": "done"})
+                            return
 
             if not profile:
-                if checking_step_started:  # FAST-PATH: only close the session-check step if it was opened.
-                    yield _sse({"type": "step", "status": "done", "label": "Checking your session", "detail": "profile not found"})  # FAST-PATH: avoid fast-path loading flash.
+                if checking_step_started:
+                    yield _sse({"type": "step", "status": "done", "label": "Checking your session", "detail": "profile not found"})
                 yield _sse(await emit_answer(text="Your user profile was not found. Please contact the department admin.", status="error", error="profile_not_found"))
                 yield _sse({"type": "done"})
                 return
@@ -395,39 +395,39 @@ async def chat(
             reg_no = str(profile.get("reg_no", "")).strip().upper()
 
             if not is_supported_role(role):
-                if checking_step_started:  # FAST-PATH: only close the session-check step if it was opened.
-                    yield _sse({"type": "step", "status": "done", "label": "Checking your session", "detail": f"unsupported role: {role}"})  # FAST-PATH: avoid fast-path loading flash.
+                if checking_step_started:
+                    yield _sse({"type": "step", "status": "done", "label": "Checking your session", "detail": f"unsupported role: {role}"})
                 yield _sse(await emit_answer(text="This role is not supported in the current version.", status="error", error="role_not_supported"))
                 yield _sse({"type": "done"})
                 return
 
             if role == "student" and not reg_no:
-                if checking_step_started:  # FAST-PATH: only close the session-check step if it was opened.
-                    yield _sse({"type": "step", "status": "done", "label": "Checking your session", "detail": "student profile not linked"})  # FAST-PATH: avoid fast-path loading flash.
+                if checking_step_started:
+                    yield _sse({"type": "step", "status": "done", "label": "Checking your session", "detail": "student profile not linked"})
                 yield _sse(await emit_answer(text="Your student profile is not linked. Please contact the department admin.", status="error", error="profile_not_linked"))
                 yield _sse({"type": "done"})
                 return
 
-            # Student record enrichment is done during fast-path auth when claims include reg_no.  # FAST-PATH
+            # Student record enrichment is done during fast-path auth when claims include reg_no.
 
             if not cached_context:
                 _set_cached_auth_context(authorization, auth_user, profile)
-                if checking_step_started:  # FAST-PATH: only emit done when the slow Firestore step was shown.
-                    identity_detail = f"student {reg_no}" if role == "student" else f"{role} session ready"  # FAST-PATH: preserve existing slow-path detail text.
-                    yield _sse({"type": "step", "status": "done", "label": "Checking your session", "detail": identity_detail})  # FAST-PATH: close the slow-path UI step.
+                if checking_step_started:
+                    identity_detail = f"student {reg_no}" if role == "student" else f"{role} session ready"
+                    yield _sse({"type": "step", "status": "done", "label": "Checking your session", "detail": identity_detail})
 
             merged_history = await _load_history(uid, session_id, client_history)
 
-            # Fire student self-alerts in the background so first-answer latency is not tied to alert generation.  # FAST-PATH
-            alert_task: asyncio.Task | None = None  # FAST-PATH: keep alert work separate from the main answer queue.
-            if not merged_history and role == "student" and len(query.strip()) > 10:  # FAST-PATH: avoid unsolicited faculty roster alerts in regular chat.
-                try:  # FAST-PATH: preserve existing alert import/error handling.
-                    from backend.llm.alerts import generate_login_alert  # FAST-PATH: import only when an alert might be generated.
-                    alert_task = asyncio.create_task(  # FAST-PATH: start alert generation without blocking the answer.
-                        asyncio.to_thread(generate_login_alert, role, uid, reg_no, profile)  # FAST-PATH: keep sync alert work off the event loop.
-                    )  # FAST-PATH: store the task for a short post-answer readiness check.
-                except Exception as ae:  # FAST-PATH: preserve existing alert failure logging.
-                    logger.warning("Alert generation failed: %s", ae)  # FAST-PATH: keep the existing alert failure log.
+            # Fire student self-alerts in the background so first-answer latency is not tied to alert generation.
+            alert_task: asyncio.Task | None = None
+            if not merged_history and role == "student" and len(query.strip()) > 10:
+                try:
+                    from backend.llm.alerts import generate_login_alert
+                    alert_task = asyncio.create_task(
+                        asyncio.to_thread(generate_login_alert, role, uid, reg_no, profile)
+                    )
+                except Exception as ae:
+                    logger.warning("Alert generation failed: %s", ae)
 
             queue: asyncio.Queue = asyncio.Queue()
 
@@ -472,25 +472,25 @@ async def chat(
                 finally:
                     await queue.put(None)
 
-            task = asyncio.create_task(run_graph_and_answer())  # FAST-PATH: run the answer pipeline independently of alerts.
+            task = asyncio.create_task(run_graph_and_answer())
             try:
-                while True:  # FAST-PATH: consume only answer/step events from the main queue.
-                    event = await queue.get()  # FAST-PATH: do not wait on alert generation during answer streaming.
-                    if event is None:  # FAST-PATH: graph finished producing the main answer.
-                        break  # FAST-PATH: leave the queue loop before the short alert readiness check.
-                    yield _sse(event)  # FAST-PATH: stream answer/step events as soon as they are available.
+                while True:
+                    event = await queue.get()
+                    if event is None:
+                        break
+                    yield _sse(event)
 
-                if alert_task is not None:  # FAST-PATH: sample alert readiness only after the main answer is sent.
-                    try:  # FAST-PATH: alert delivery must never block or fail the chat response.
-                        alert_text = await asyncio.wait_for(  # FAST-PATH: allow only a tiny post-answer wait.
-                            asyncio.shield(alert_task), timeout=0.1  # FAST-PATH: do not cancel background alert work on timeout.
-                        )  # FAST-PATH: retrieve alert text only if it is ready now.
-                        if alert_text:  # FAST-PATH: emit a separate alert event only when available.
-                            yield _sse({"type": "alert", "text": alert_text})  # FAST-PATH: send alert after the answer.
-                    except (asyncio.TimeoutError, Exception):  # FAST-PATH: skip alerts that are slow or failed.
-                        pass  # FAST-PATH: keep the main response path clean.
+                if alert_task is not None:
+                    try:
+                        alert_text = await asyncio.wait_for(
+                            asyncio.shield(alert_task), timeout=0.1
+                        )
+                        if alert_text:
+                            yield _sse({"type": "alert", "text": alert_text})
+                    except (asyncio.TimeoutError, Exception):
+                        pass
 
-                yield _sse({"type": "done"})  # FAST-PATH: close the stream after answer and optional ready alert.
+                yield _sse({"type": "done"})
             finally:
                 if not task.done():
                     task.cancel()

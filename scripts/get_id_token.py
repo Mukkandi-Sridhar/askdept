@@ -9,8 +9,6 @@ from dotenv import load_dotenv
 
 load_dotenv(encoding="utf-8-sig")
 
-DEFAULT_FIREBASE_WEB_API_KEY = "YOUR_WEB_API_KEY"
-
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -21,17 +19,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--api-key",
         default="",
-        help="Optional Firebase Web API key. Falls back to FIREBASE_WEB_API_KEY or the project default.",
+        help="Optional Firebase Web API key. Falls back to FIREBASE_WEB_API_KEY.",
     )
     return parser.parse_args()
 
 
 def resolve_firebase_web_api_key(explicit_api_key: str = "") -> str:
-    return (
-        explicit_api_key.strip()
-        or os.getenv("FIREBASE_WEB_API_KEY", "").strip()
-        or DEFAULT_FIREBASE_WEB_API_KEY
-    )
+    api_key = explicit_api_key.strip() or os.getenv("FIREBASE_WEB_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("Set FIREBASE_WEB_API_KEY in .env or pass --api-key.")
+    return api_key
 
 
 def fetch_id_token(email: str, password: str, api_key: str = "") -> str:

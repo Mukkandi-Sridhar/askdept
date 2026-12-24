@@ -26,3 +26,6 @@ promo/node_modules/
 promo/*.mp4
 promo/stills/
 promo/footage/
+
+# Generated logins
+student_logins.csv

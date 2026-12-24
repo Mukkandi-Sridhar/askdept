@@ -190,7 +190,7 @@ class Neo4jClient:
             # 1) exact full-name match
             # 2) startswith match
             # 3) contains match
-            # This makes partial asks like "sridhar" reliably find "Arjun Rao".
+            # This makes partial asks like "arjun" reliably find "Arjun Rao".
             neo_query = """
             MATCH (s:Student)
             WITH s, toLower(coalesce(s.name, '')) AS lname, toLower($name) AS q

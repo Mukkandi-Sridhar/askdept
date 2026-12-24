@@ -7,7 +7,7 @@ not on every single chat request.
 
 from __future__ import annotations
 
-import asyncio  # FAST-PATH: bridge async RAG retrieval from the synchronous alert helper.
+import asyncio
 import time
 import logging
 from typing import Any
@@ -115,7 +115,7 @@ def _rag_policy(query: str) -> str | None:
     """Retrieve the most relevant policy snippet from ChromaDB."""
     try:
         from backend.rag.retrieve import retrieve_documents
-        docs = asyncio.run(retrieve_documents(query, k=2, role="student"))  # FAST-PATH: await async retrieval from sync alert generation.
+        docs = asyncio.run(retrieve_documents(query, k=2, role="student"))
         if docs:
             return docs[0]["text"][:600]
     except Exception as exc:
